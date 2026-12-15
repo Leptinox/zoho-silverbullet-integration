@@ -24,6 +24,9 @@ def check_lua_syntax():
         res = subprocess.run(["luac", "-p", "-"], input=code.encode(), capture_output=True)
         if res.returncode != 0:
             raise AssertionError(f"luac syntax error in {md.name}:\n{res.stderr.decode()}")
+        # SilverBullet Space Lua reserves `query` as a syntax keyword
+        if re.search(r"\b(?:local\s+query|function\s+[^(]*\([^)]*\bquery\b)", code):
+            raise AssertionError(f"Space Lua reserved keyword 'query' used as identifier in {md.name}")
         print(f"PASS: luac -p {md.name}")
 
 

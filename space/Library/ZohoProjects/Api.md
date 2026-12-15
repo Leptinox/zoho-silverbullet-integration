@@ -17,16 +17,16 @@ local function webUrl(dc, portalId, projectId, suffix)
   )
 end
 
-function zoho.apiGet(path, query, opts)
+function zoho.apiGet(path, params, opts)
   opts = opts or {}
   local token, err = zoho.getAccessToken({ force = opts.force, now = opts.now })
   if not token then return nil, err end
 
   local settings = zoho.getSettings()
   local url = apiBase(settings.dataCenter) .. path
-  if type(query) == "table" then
+  if type(params) == "table" then
     local parts = {}
-    for k, v in pairs(query) do
+    for k, v in pairs(params) do
       if v ~= nil and tostring(v) ~= "" then
         parts[#parts + 1] = zoho.urlEncode(k) .. "=" .. zoho.urlEncode(v)
       end
