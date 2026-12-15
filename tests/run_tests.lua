@@ -392,4 +392,59 @@ test("reads stored credentials via pure-Lua JSON fallback when js.window is abse
   assert(creds.clientId == "1000.TEST" and creds.refreshToken == "1000.REFRESH" and creds.defaultPortalId == "777")
 end)
 
+-- 9. SilverBullet Space Lua JS-object regression: `#obj` throws "attempt to get length of a table value"
+test("syncs cleanly when decoded JSON objects throw on # (Space Lua JS objects)", function()
+  local jsObjMt = {
+    __len = function() error("attempt to get length of a table value") end,
+    __metatable = "js-object",
+  }
+  local jsArrMt = { __metatable = "js-array" }
+  local function wrapJsValues(v)
+    if type(v) ~= "table" then return v end
+    local isArr = #v > 0
+    for k, child in pairs(v) do v[k] = wrapJsValues(child) end
+    setmetatable(v, isArr and jsArrMt or jsObjMt)
+    return v
+  end
+  local origParse = js.window.JSON.parse
+  js.window.JSON.parse = function(s) return wrapJsValues(origParse(s)) end
+  js.window.Array = { isArray = function(v) return type(v) == "table" and getmetatable(v) == "js-array" end }
+
+  store[zoho.KEYS.creds] = zoho.jsonEncode({
+    dataCenter = "in", clientId = "c", clientSecret = "s", refreshToken = "r", defaultPortalId = "60065064693",
+  })
+  store[zoho.KEYS.token] = zoho.jsonEncode({
+    accessToken = "live-tok", expiresAt = 9999999999, dc = "in", fingerprint = "c|in|1",
+  })
+  currentPage = "Customers/Avianca/projects/Agent 365 Asessment"
+  pages[currentPage] = "---\ncustomer: \"Avianca\"\nzoho_project_id: \"358690000001022098\"\nzoho_portal_id: \"60065064693\"\n---\n"
+
+  fetchQueue[#fetchQueue + 1] = function()
+    return { ok = true, status = 200, body = zoho.jsonEncode({
+      project = { id_string = "358690000001022098", name = "Agent 365 Assessment", status = { name = "Active" }, owner = { name = "Juan" } },
+    }) }
+  end
+  fetchQueue[#fetchQueue + 1] = function()
+    return { ok = true, status = 200, body = zoho.jsonEncode({
+      milestones = { { id = "1", name = "Discovery", status = { name = "Open" }, owner = { name = "Juan" }, end_date = "2026-12-30" } },
+    }) }
+  end
+  fetchQueue[#fetchQueue + 1] = function()
+    return { ok = true, status = 200, body = zoho.jsonEncode({ tasks = {} }) }
+  end
+  fetchQueue[#fetchQueue + 1] = function()
+    return { ok = true, status = 200, body = zoho.jsonEncode({ bugs = {} }) }
+  end
+
+  local ok, snap = pcall(function()
+    return zoho.syncCurrentPage({ nowDay = zoho.parseDate("2026-12-15"), now = 1797357600 })
+  end)
+  js.window.JSON.parse = origParse
+  js.window.Array = nil
+  assert(ok and type(snap) == "table", "Expected syncCurrentPage to succeed on JS objects, got: " .. tostring(snap))
+  assert(snap.metrics.milestonesTotal == 1 and snap.project.owner == "Juan")
+  local w = zoho.dashboard()
+  assert(w.html:find("Agent 365 Assessment", 1, true))
+end)
+
 print(string.format("\nAll %d Lua test suites passed.", passed))

@@ -94,8 +94,12 @@ function zoho.fetchAll(path, keys, opts)
     local body, err = zoho.apiGet(path, { page = page, per_page = perPage }, opts)
     if not body then return nil, err end
     local batch = extractList(body, keys)
-    for _, item in ipairs(batch) do out[#out + 1] = item end
-    if not hasMore(body, #batch, perPage) then break end
+    local count = 0
+    for _, item in ipairs(batch) do
+      out[#out + 1] = item
+      count = count + 1
+    end
+    if not hasMore(body, count, perPage) then break end
     page = page + 1
   end
   return out

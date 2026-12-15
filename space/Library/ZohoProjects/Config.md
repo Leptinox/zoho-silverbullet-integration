@@ -113,15 +113,33 @@ function zoho.notify(msg, level)
   end
 end
 
+-- Safe length helper: in SilverBullet Space Lua, `#t` throws
+-- "attempt to get length of a table value" on plain JS objects (from JSON.parse / proxyFetch).
+function zoho.len(t)
+  if type(t) ~= "table" and type(t) ~= "string" then return 0 end
+  local ok, n = pcall(function() return #t end)
+  return (ok and type(n) == "number") and n or 0
+end
+
 -- Mark tables as JSON arrays so empty lists encode as [] rather than {}
 function zoho.array(t)
-  return setmetatable(t or {}, { __zohoArray = true })
+  if t == nil then return setmetatable({}, { __zohoArray = true }) end
+  local ok, res = pcall(setmetatable, t, { __zohoArray = true })
+  if ok then return res end
+  local copy = {}
+  for i = 1, zoho.len(t) do copy[i] = t[i] end
+  return setmetatable(copy, { __zohoArray = true })
 end
 
 function zoho.isArray(t)
   if type(t) ~= "table" then return false end
-  local mt = getmetatable(t)
-  return (type(mt) == "table" and mt.__zohoArray) or #t > 0
+  local okMt, mt = pcall(getmetatable, t)
+  if okMt and type(mt) == "table" and mt.__zohoArray then return true end
+  if js and js.window and js.window.Array and js.window.Array.isArray then
+    local okArr, isJsArr = pcall(function() return js.window.Array.isArray(t) end)
+    if okArr and isJsArr then return true end
+  end
+  return zoho.len(t) > 0
 end
 
 local ESC = { ['"'] = '\\"', ["\\"] = "\\\\", ["\b"] = "\\b", ["\f"] = "\\f", ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t" }
@@ -140,7 +158,7 @@ function zoho.jsonEncode(v)
   if kind ~= "table" then return zoho.jsonEncode(tostring(v)) end
   if zoho.isArray(v) then
     local out = {}
-    for i = 1, #v do out[i] = zoho.jsonEncode(v[i]) end
+    for i = 1, zoho.len(v) do out[i] = zoho.jsonEncode(v[i]) end
     return "[" .. table.concat(out, ",") .. "]"
   end
   local keys, out = {}, {}
@@ -333,14 +351,17 @@ function zoho.saveSnapshot(snap)
   if type(snap) ~= "table" or zoho.isBlank(snap.projectId) then return false, "missing projectId" end
   local ok, err = zoho.storeSet(zoho.KEYS.snapshotPrefix .. tostring(snap.projectId), zoho.jsonEncode(snap))
   if not ok then return false, err end
-  local idx = zoho.jsonDecode(zoho.storeGet(zoho.KEYS.snapshotIndex))
-  if type(idx) ~= "table" then idx = zoho.array() end
+  local rawIdx = zoho.jsonDecode(zoho.storeGet(zoho.KEYS.snapshotIndex))
+  local idx = zoho.array()
+  if type(rawIdx) == "table" then
+    for _, v in ipairs(rawIdx) do idx[#idx + 1] = tostring(v) end
+  end
   local id = tostring(snap.projectId)
   local found = false
-  for _, v in ipairs(idx) do if tostring(v) == id then found = true break end end
+  for _, v in ipairs(idx) do if v == id then found = true break end end
   if not found then
     idx[#idx + 1] = id
-    zoho.storeSet(zoho.KEYS.snapshotIndex, zoho.jsonEncode(zoho.array(idx)))
+    zoho.storeSet(zoho.KEYS.snapshotIndex, zoho.jsonEncode(idx))
   end
   return true
 end

@@ -148,7 +148,7 @@ function zoho.buildSnapshot(bundle, opts)
     health = "At Risk"
   end
 
-  local tasksTotal = #(bundle.tasks or {})
+  local tasksTotal = zoho.len(bundle.tasks)
   local pct = tonumber(project.percentComplete) or 0
   if pct == 0 and tasksTotal > 0 then pct = math.floor((tasksDone * 100 / tasksTotal) + 0.5) end
 
@@ -195,7 +195,7 @@ function zoho.buildSnapshot(bundle, opts)
       issuesOpen = #openIssues,
       criticalIssuesCount = #criticalIssues,
       milestonesCompleted = #msDone,
-      milestonesTotal = #(bundle.milestones or {}),
+      milestonesTotal = zoho.len(bundle.milestones),
     },
   }
 end

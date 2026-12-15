@@ -145,7 +145,7 @@ function zoho.renderDashboardHtml(snap, liveManualNotes)
     stopperItems[#stopperItems + 1] = "<li><strong>Notes:</strong> " .. zoho.escHtml(notes) .. "</li>"
   end
 
-  local stopperCls = (#(st.overdueTasks or {}) >= 3 or #(st.criticalIssues or {}) > 0) and "zoho-stoppers-bad"
+  local stopperCls = (zoho.len(st.overdueTasks) >= 3 or zoho.len(st.criticalIssues) > 0) and "zoho-stoppers-bad"
     or (#stopperItems == 0 and "zoho-stoppers-ok" or "")
   local stopperHtml = #stopperItems > 0
     and ("<ul>" .. table.concat(stopperItems, "") .. "</ul>")
