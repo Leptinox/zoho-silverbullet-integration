@@ -5,6 +5,8 @@ Paginated Zoho Projects v3 client using SilverBullet v3's `net.proxyFetch`, with
 ```space-lua
 -- priority: 70
 zoho = zoho or {}
+zoho.modules = zoho.modules or {}
+zoho.modules.Api = true
 
 local function apiBase(dc)
   return "https://projectsapi.zoho." .. (zoho.normalizeDc(dc) or "com") .. "/api/v3"
@@ -35,17 +37,23 @@ function zoho.apiGet(path, params, opts)
     if #parts > 0 then url = url .. "?" .. table.concat(parts, "&") end
   end
 
+  zoho.log("info", "GET " .. path, { dc = settings.dataCenter, params = params })
   local res = net.proxyFetch(url, {
     method = "GET",
     headers = { ["Authorization"] = "Bearer " .. token, ["Accept"] = "application/json" },
   })
-  if type(res) ~= "table" then return nil, "No response from Zoho Projects." end
+  if type(res) ~= "table" then
+    zoho.log("error", "No response from Zoho Projects", { path = path })
+    return nil, "No response from Zoho Projects."
+  end
 
   local data = zoho.jsonDecode(res.body)
   if not res.ok then
     local msg = type(data) == "table" and zoho.firstNonBlank(data.message, data.error_description, data.error)
       or (type(res.body) == "string" and res.body:sub(1, 200)) or ("HTTP " .. tostring(res.status))
-    return nil, string.format("Zoho GET %s failed (%s): %s", path, tostring(res.status), tostring(msg))
+    local errText = string.format("Zoho GET %s failed (%s): %s", path, tostring(res.status), tostring(msg))
+    zoho.log("error", errText, { path = path, status = res.status })
+    return nil, errText
   end
   return data or {}
 end
@@ -53,11 +61,12 @@ end
 local function extractList(body, keys)
   if type(body) ~= "table" then return {} end
   if zoho.isArray(body) then return body end
-  for _, container in ipairs({ body, body.data, body.result }) do
-    if type(container) == "table" then
-      for _, k in ipairs(keys) do
-        if type(container[k]) == "table" then return container[k] end
-      end
+  local containers = { body }
+  if type(body.data) == "table" then containers[#containers + 1] = body.data end
+  if type(body.result) == "table" then containers[#containers + 1] = body.result end
+  for _, container in ipairs(containers) do
+    for _, k in ipairs(keys) do
+      if type(container[k]) == "table" then return container[k] end
     end
   end
   return {}
@@ -214,7 +223,9 @@ function zoho.fetchProjectBundle(projectId, portalId, opts)
   local warnings = zoho.array()
   if not rawIssues then
     rawIssues = {}
-    warnings[#warnings + 1] = "Issues skipped: " .. tostring(errIssues)
+    local warnMsg = "Issues skipped: " .. tostring(errIssues)
+    zoho.log("warn", warnMsg)
+    warnings[#warnings + 1] = warnMsg
   end
 
   local milestones, tasks, issues = zoho.array(), zoho.array(), zoho.array()

@@ -5,6 +5,8 @@ Refresh-token-only OAuth2 flow for Zoho Self Client. Caches 1-hour access tokens
 ```space-lua
 -- priority: 80
 zoho = zoho or {}
+zoho.modules = zoho.modules or {}
+zoho.modules.Auth = true
 
 zoho.TOKEN_BUFFER_SECONDS = 300
 zoho.MAX_REFRESHES = 10
@@ -46,10 +48,12 @@ function zoho.refreshAccessToken(creds, now)
   now = now or os.time()
   local log = zoho.getRefreshLog(now)
   if #log >= zoho.MAX_REFRESHES then
-    return nil, string.format(
+    local msg = string.format(
       "Token refresh guard active (%d/%d in 10 min). Wait a few minutes and retry.",
       #log, zoho.MAX_REFRESHES
     )
+    zoho.log("warn", msg)
+    return nil, msg
   end
   log[#log + 1] = now
   zoho.storeSet(zoho.KEYS.refreshLog, zoho.jsonEncode(zoho.array(log)))
@@ -57,6 +61,7 @@ function zoho.refreshAccessToken(creds, now)
   local dc, dcErr = zoho.normalizeDc(creds.dataCenter)
   if not dc then return nil, dcErr end
 
+  zoho.log("info", "Refreshing Zoho OAuth access token", { dc = dc, recentRefreshes = #log })
   local res = net.proxyFetch("https://accounts.zoho." .. dc .. "/oauth/v2/token", {
     method = "POST",
     headers = {
@@ -71,13 +76,19 @@ function zoho.refreshAccessToken(creds, now)
     }, "&"),
   })
 
-  if type(res) ~= "table" then return nil, "No response from Zoho accounts server." end
+  if type(res) ~= "table" then
+    zoho.log("error", "No response from Zoho accounts server", { dc = dc })
+    return nil, "No response from Zoho accounts server."
+  end
   local data = zoho.jsonDecode(res.body)
   if not res.ok then
     local msg = type(data) == "table" and zoho.firstNonBlank(data.error_description, data.error) or ("HTTP " .. tostring(res.status))
-    return nil, "Zoho auth failed (" .. tostring(res.status) .. "): " .. tostring(msg)
+    local errText = "Zoho auth failed (" .. tostring(res.status) .. "): " .. tostring(msg)
+    zoho.log("error", errText, { dc = dc, status = res.status })
+    return nil, errText
   end
   if type(data) ~= "table" or zoho.isBlank(data.access_token) then
+    zoho.log("error", "Zoho auth response missing access_token", { dc = dc, status = res.status })
     return nil, "Zoho auth response missing access_token."
   end
 

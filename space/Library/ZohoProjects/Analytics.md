@@ -5,6 +5,8 @@ Pure-Lua date math, weekly digest classification, stopper & health calculation, 
 ```space-lua
 -- priority: 60
 zoho = zoho or {}
+zoho.modules = zoho.modules or {}
+zoho.modules.Analytics = true
 
 zoho.BLOCK_START = "<!-- ZOHO:START -->"
 zoho.BLOCK_END = "<!-- ZOHO:END -->"

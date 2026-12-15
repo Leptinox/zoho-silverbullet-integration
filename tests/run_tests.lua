@@ -81,10 +81,20 @@ local modules = {
 }
 
 -- Mock SilverBullet MD v3 runtime globals
-local store, pages, notifications, commands, fetchQueue, promptQueue = {}, {}, {}, {}, {}, {}
+local store, pages, notifications, commands, fetchQueue, promptQueue, consoleLogs = {}, {}, {}, {}, {}, {}, {}
 local currentPage = nil
 
-js = { window = { JSON = { parse = testJsonDecode } } }
+js = {
+  window = {
+    JSON = { parse = testJsonDecode },
+    console = {
+      log = function(m) consoleLogs[#consoleLogs + 1] = { level = "log", msg = m } end,
+      info = function(m) consoleLogs[#consoleLogs + 1] = { level = "info", msg = m } end,
+      warn = function(m) consoleLogs[#consoleLogs + 1] = { level = "warn", msg = m } end,
+      error = function(m) consoleLogs[#consoleLogs + 1] = { level = "error", msg = m } end,
+    },
+  },
+}
 clientStore = {
   get = function(k) return store[k] end,
   set = function(k, v) store[k] = v end,
@@ -138,17 +148,19 @@ end
 
 local passed = 0
 local function test(name, fn)
-  store, pages, notifications, fetchQueue, promptQueue, currentPage = {}, {}, {}, {}, {}, nil
+  store, pages, notifications, fetchQueue, promptQueue, consoleLogs, currentPage = {}, {}, {}, {}, {}, {}, nil
+  zoho._logs = {}
   fn()
   passed = passed + 1
   print("PASS: " .. name)
 end
 
 -- 1. Commands registered
-test("registers all 6 SilverBullet v3 commands", function()
+test("registers all 7 SilverBullet v3 commands", function()
   local expected = {
     "Zoho: Configure", "Zoho: Create Customer Project", "Zoho: Link Project ID",
     "Zoho: Sync Current Project", "Zoho: Trigger Copilot Studio Agent", "Zoho: Clear Cache",
+    "Zoho: Diagnose",
   }
   for _, c in ipairs(expected) do assert(commands[c], "Missing command: " .. c) end
 end)
@@ -332,6 +344,35 @@ test("Copilot dispatch encodes empty arrays as [] and logs 200 sync & 202 async"
   local out = assert(io.open("/tmp/zoho_test_payload.json", "w"))
   out:write(zoho.jsonEncode(payload))
   out:close()
+end)
+
+-- 7. Console logging, diagnostics, and missing-module guard
+test("logs errors to console and diagnoses loaded/missing modules", function()
+  local report = zoho.diagnose()
+  assert(#report.loadedModules == 7 and #report.missingModules == 0)
+  assert(#consoleLogs >= 1 and consoleLogs[1].msg:find("%[Zoho%]%[INFO%] Diagnostics report"))
+
+  -- Simulate Api.md failing to load (fetchProjectBundle = nil)
+  local origFetch = zoho.fetchProjectBundle
+  zoho.fetchProjectBundle = nil
+  zoho.modules.Api = nil
+  currentPage = "Customers/Broken"
+  pages[currentPage] = "---\nzoho_project_id: \"123\"\nzoho_portal_id: \"456\"\n---\n"
+
+  local snap, err = zoho.syncCurrentPage()
+  assert(snap == nil and err:find("Api.md", 1, true))
+  local sawError = false
+  for _, entry in ipairs(consoleLogs) do
+    if entry.level == "error" and entry.msg:find("Api.md", 1, true) then sawError = true end
+  end
+  assert(sawError, "Expected missing Api.md error to be logged to console.error")
+
+  local brokenReport = zoho.diagnose()
+  assert(#brokenReport.missingModules == 1 and brokenReport.missingModules[1] == "Api")
+
+  -- Restore
+  zoho.fetchProjectBundle = origFetch
+  zoho.modules.Api = true
 end)
 
 print(string.format("\nAll %d Lua test suites passed.", passed))

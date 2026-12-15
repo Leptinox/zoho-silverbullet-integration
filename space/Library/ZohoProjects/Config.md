@@ -5,6 +5,10 @@ Shared `zoho` namespace, compact JSON/storage helpers, and the interactive `Zoho
 ```space-lua
 -- priority: 90
 zoho = zoho or {}
+zoho.modules = zoho.modules or {}
+zoho.modules.Config = true
+zoho._logs = zoho._logs or {}
+zoho.MAX_LOGS = 100
 
 zoho.KEYS = {
   creds = "zoho.credentials",
@@ -72,9 +76,40 @@ function zoho.isoNow(epoch)
   return os.date("!%Y-%m-%dT%H:%M:%SZ", epoch or os.time())
 end
 
+function zoho.log(level, msg, details)
+  local lvl = tostring(level or "info"):lower()
+  local line = "[Zoho][" .. lvl:upper() .. "] " .. tostring(msg or "")
+  if details ~= nil then
+    local extra = type(details) == "table" and zoho.jsonEncode(details) or tostring(details)
+    line = line .. " " .. extra
+  end
+
+  local logs = zoho._logs
+  if type(logs) == "table" then
+    logs[#logs + 1] = { ts = zoho.isoNow(), level = lvl, message = line }
+    if #logs > (zoho.MAX_LOGS or 100) then table.remove(logs, 1) end
+  end
+
+  local logged = false
+  if js and js.window and js.window.console then
+    local con = js.window.console
+    local ok = pcall(function()
+      if lvl == "error" and con.error then con.error(line)
+      elseif (lvl == "warn" or lvl == "warning") and con.warn then con.warn(line)
+      elseif lvl == "info" and con.info then con.info(line)
+      elseif con.log then con.log(line)
+      else error("no console method") end
+    end)
+    logged = ok
+  end
+  if not logged and type(print) == "function" then pcall(print, line) end
+end
+
 function zoho.notify(msg, level)
+  local lvl = level or "info"
+  zoho.log(lvl, msg)
   if type(editor) == "table" and type(editor.flashNotification) == "function" then
-    pcall(editor.flashNotification, tostring(msg), level or "info")
+    pcall(editor.flashNotification, tostring(msg), lvl)
   end
 end
 

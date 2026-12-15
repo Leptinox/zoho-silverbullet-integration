@@ -5,6 +5,8 @@ Builds the weekly project payload, POSTs it to a Power Automate **"When an HTTP 
 ```space-lua
 -- priority: 40
 zoho = zoho or {}
+zoho.modules = zoho.modules or {}
+zoho.modules.Copilot = true
 
 local function mapList(items, fn)
   local out = zoho.array()
@@ -109,18 +111,23 @@ function zoho.dispatchCopilot(payload, opts)
   local secret = zoho.firstNonBlank(opts.webhookSecret, settings.webhookSecret)
   if not zoho.isBlank(secret) then headers["X-Webhook-Secret"] = secret end
 
+  zoho.log("info", "Dispatching Copilot webhook", { projectId = payload.project and payload.project.id, hasSecret = not zoho.isBlank(secret) })
   local res = net.proxyFetch(url, { method = "POST", headers = headers, body = zoho.jsonEncode(payload) })
   if type(res) ~= "table" then
+    zoho.log("error", "No response from Power Automate webhook")
     return { ok = false, status = 0, mode = "error", error = "No response from Power Automate webhook." }
   end
 
   local status = tonumber(res.status) or 0
   local summary = extractSummary(res.body)
   if res.ok and status == 202 then
+    zoho.log("info", "Copilot webhook accepted (202 async)", { summary = summary })
     return { ok = true, status = 202, mode = "async", summary = summary ~= "" and summary or "Accepted (running asynchronously)" }
   elseif res.ok then
+    zoho.log("info", "Copilot webhook completed (sync)", { status = status, summary = summary })
     return { ok = true, status = status, mode = "sync", summary = summary ~= "" and summary or "Completed" }
   end
+  zoho.log("error", "Copilot webhook failed", { status = status, error = summary })
   return { ok = false, status = status, mode = "error", error = summary ~= "" and summary or ("HTTP " .. status) }
 end
 

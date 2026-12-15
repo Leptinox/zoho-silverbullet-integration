@@ -59,6 +59,8 @@ html[data-sb-scheme="dark"] .zoho-dashboard, .sb-dark .zoho-dashboard {
 ```space-lua
 -- priority: 50
 zoho = zoho or {}
+zoho.modules = zoho.modules or {}
+zoho.modules.Renderer = true
 
 local HTML_ESC = { ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;", ["'"] = "&#39;" }
 function zoho.escHtml(s)
@@ -80,6 +82,7 @@ local function actionBtn(label, cssClass, handler)
     display = "inline",
     events = {
       click = function()
+        zoho.log("info", "Action button clicked: " .. tostring(label))
         local ok, err = pcall(handler)
         if not ok then zoho.notify(label .. " failed: " .. tostring(err), "error") end
       end,

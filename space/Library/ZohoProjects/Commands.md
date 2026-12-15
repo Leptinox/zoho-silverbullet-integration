@@ -5,6 +5,8 @@ Registers all SilverBullet v3 commands and handles syncing, linking existing pag
 ```space-lua
 -- priority: 30
 zoho = zoho or {}
+zoho.modules = zoho.modules or {}
+zoho.modules.Commands = true
 
 function zoho.readPageText(pageName)
   if type(editor) == "table" and type(editor.getCurrentPage) == "function" then
@@ -77,6 +79,13 @@ function zoho.syncCurrentPage(opts)
   if zoho.isBlank(projectId) then zoho.notify("No zoho_project_id on this page. Click 'Link Zoho Project'.", "error"); return nil end
   if zoho.isBlank(portalId) then zoho.notify("No Portal ID set. Configure a default in 'Zoho: Configure'.", "error"); return nil end
 
+  if type(zoho.fetchProjectBundle) ~= "function" then
+    local msg = "Zoho Api module is not loaded (fetchProjectBundle is nil). Update Library/ZohoProjects/Api.md and run 'System: Reload'."
+    zoho.notify(msg, "error")
+    return nil, msg
+  end
+
+  zoho.log("info", "Starting Zoho sync", { page = pageName, portalId = tostring(portalId), projectId = tostring(projectId) })
   local bundle, err = zoho.fetchProjectBundle(projectId, portalId, opts)
   if not bundle then zoho.notify("Zoho sync failed: " .. tostring(err), "error"); return nil, err end
 
@@ -196,12 +205,59 @@ function zoho.createCustomerProject(opts)
   return pageName
 end
 
+local REQUIRED_MODULES = { "Config", "Auth", "Api", "Analytics", "Renderer", "Copilot", "Commands" }
+
+function zoho.diagnose()
+  local loaded, missing = zoho.array(), zoho.array()
+  local mods = zoho.modules or {}
+  for _, name in ipairs(REQUIRED_MODULES) do
+    if mods[name] then loaded[#loaded + 1] = name else missing[#missing + 1] = name end
+  end
+
+  local creds = zoho.getCredentials()
+  local settings = zoho.getSettings()
+  local pageName = editor and editor.getCurrentPage and editor.getCurrentPage() or ""
+  local fm = pageName ~= "" and zoho.parseFrontmatter(zoho.readPageText(pageName)).map or {}
+
+  local report = {
+    loadedModules = loaded,
+    missingModules = missing,
+    configured = creds ~= nil,
+    dataCenter = settings.dataCenter,
+    defaultPortalId = settings.defaultPortalId,
+    hasWebhook = not zoho.isBlank(settings.webhookUrl),
+    currentPage = pageName,
+    pageProjectId = fm.zoho_project_id or "",
+    pagePortalId = fm.zoho_portal_id or "",
+    recentLogs = #(zoho._logs or {}),
+  }
+
+  zoho.log(#missing > 0 and "error" or "info", "Diagnostics report", report)
+  if #missing > 0 then
+    zoho.notify("Zoho diagnostics: missing modules [" .. table.concat(missing, ", ") .. "]. Check console for details.", "error")
+  else
+    zoho.notify(string.format(
+      "Zoho OK: all %d modules loaded (dc=%s, configured=%s). Details logged to console.",
+      #loaded, tostring(report.dataCenter), tostring(report.configured)
+    ), "info")
+  end
+  return report
+end
+
+local function safeRun(name, fn)
+  return function()
+    local ok, err = pcall(fn)
+    if not ok then zoho.notify(name .. " failed: " .. tostring(err), "error") end
+  end
+end
+
 if type(command) == "table" and type(command.define) == "function" then
-  command.define { name = "Zoho: Configure", description = "Set Zoho Self Client credentials and Copilot webhook", run = function() zoho.configure() end }
-  command.define { name = "Zoho: Create Customer Project", description = "Create a customer project page with optional Zoho Project ID", run = function() zoho.createCustomerProject() end }
-  command.define { name = "Zoho: Link Project ID", description = "Link a Zoho Project ID to the current page", run = function() zoho.linkProjectToCurrentPage() end }
-  command.define { name = "Zoho: Sync Current Project", description = "Fetch Zoho project tasks, milestones, and issues", run = function() zoho.syncCurrentPage() end }
-  command.define { name = "Zoho: Trigger Copilot Studio Agent", description = "Send weekly project brief to Power Automate / Copilot Studio", run = function() zoho.triggerCopilot() end }
-  command.define { name = "Zoho: Clear Cache", description = "Clear cached Zoho snapshots and access token", run = function() zoho.clearAllCache(); zoho.notify("Zoho cache cleared.") end }
+  command.define { name = "Zoho: Configure", description = "Set Zoho Self Client credentials and Copilot webhook", run = safeRun("Zoho: Configure", function() zoho.configure() end) }
+  command.define { name = "Zoho: Create Customer Project", description = "Create a customer project page with optional Zoho Project ID", run = safeRun("Zoho: Create Customer Project", function() zoho.createCustomerProject() end) }
+  command.define { name = "Zoho: Link Project ID", description = "Link a Zoho Project ID to the current page", run = safeRun("Zoho: Link Project ID", function() zoho.linkProjectToCurrentPage() end) }
+  command.define { name = "Zoho: Sync Current Project", description = "Fetch Zoho project tasks, milestones, and issues", run = safeRun("Zoho: Sync Current Project", function() zoho.syncCurrentPage() end) }
+  command.define { name = "Zoho: Trigger Copilot Studio Agent", description = "Send weekly project brief to Power Automate / Copilot Studio", run = safeRun("Zoho: Trigger Copilot Studio Agent", function() zoho.triggerCopilot() end) }
+  command.define { name = "Zoho: Clear Cache", description = "Clear cached Zoho snapshots and access token", run = safeRun("Zoho: Clear Cache", function() zoho.clearAllCache(); zoho.notify("Zoho cache cleared.") end) }
+  command.define { name = "Zoho: Diagnose", description = "Log loaded Zoho modules, config status, and page metadata to console", run = safeRun("Zoho: Diagnose", function() zoho.diagnose() end) }
 end
 ```
