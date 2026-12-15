@@ -153,44 +153,153 @@ function zoho.jsonEncode(v)
   return "{" .. table.concat(out, ",") .. "}"
 end
 
+local function codepointToUtf8(cp)
+  if not cp or cp < 0 then return "" end
+  if cp < 0x80 then return string.char(cp) end
+  if cp < 0x800 then
+    return string.char(0xC0 + math.floor(cp / 64), 0x80 + (cp % 64))
+  end
+  return string.char(
+    0xE0 + math.floor(cp / 4096),
+    0x80 + (math.floor(cp / 64) % 64),
+    0x80 + (cp % 64)
+  )
+end
+
+local function pureJsonDecode(str)
+  local i, n = 1, #str
+  local function skipWs()
+    while i <= n and str:sub(i, i):match("%s") do i = i + 1 end
+  end
+  local parseVal
+  local function parseStr()
+    i = i + 1
+    local out = {}
+    while i <= n do
+      local c = str:sub(i, i)
+      if c == '"' then i = i + 1; return table.concat(out) end
+      if c == "\\" then
+        i = i + 1
+        local e = str:sub(i, i)
+        local map = { ['"'] = '"', ["\\"] = "\\", ["/"] = "/", b = "\b", f = "\f", n = "\n", r = "\r", t = "\t" }
+        if map[e] then
+          out[#out + 1] = map[e]; i = i + 1
+        elseif e == "u" then
+          local hex = str:sub(i + 1, i + 4)
+          out[#out + 1] = codepointToUtf8(tonumber(hex, 16))
+          i = i + 5
+        else
+          out[#out + 1] = e; i = i + 1
+        end
+      else
+        out[#out + 1] = c; i = i + 1
+      end
+    end
+    error("unterminated JSON string")
+  end
+  local function parseArr()
+    i = i + 1; skipWs()
+    local arr = zoho.array()
+    if str:sub(i, i) == "]" then i = i + 1; return arr end
+    while i <= n do
+      skipWs(); arr[#arr + 1] = parseVal(); skipWs()
+      local c = str:sub(i, i)
+      if c == "]" then i = i + 1; return arr end
+      if c ~= "," then error("expected ',' in JSON array at " .. i) end
+      i = i + 1
+    end
+    error("unterminated JSON array")
+  end
+  local function parseObj()
+    i = i + 1; skipWs()
+    local obj = {}
+    if str:sub(i, i) == "}" then i = i + 1; return obj end
+    while i <= n do
+      skipWs()
+      if str:sub(i, i) ~= '"' then error("expected string key in JSON object at " .. i) end
+      local k = parseStr(); skipWs()
+      if str:sub(i, i) ~= ":" then error("expected ':' in JSON object at " .. i) end
+      i = i + 1; skipWs()
+      obj[k] = parseVal(); skipWs()
+      local c = str:sub(i, i)
+      if c == "}" then i = i + 1; return obj end
+      if c ~= "," then error("expected ',' in JSON object at " .. i) end
+      i = i + 1
+    end
+    error("unterminated JSON object")
+  end
+  parseVal = function()
+    skipWs()
+    local c = str:sub(i, i)
+    if c == '"' then return parseStr() end
+    if c == "[" then return parseArr() end
+    if c == "{" then return parseObj() end
+    if str:sub(i, i + 3) == "true" then i = i + 4; return true end
+    if str:sub(i, i + 4) == "false" then i = i + 5; return false end
+    if str:sub(i, i + 3) == "null" then i = i + 4; return nil end
+    local num = str:match("^%-?%d+%.?%d*[eE]?[%+%-]?%d*", i)
+    if num and #num > 0 then i = i + #num; return tonumber(num) end
+    error("unexpected JSON token at " .. i)
+  end
+  return parseVal()
+end
+
 function zoho.jsonDecode(raw)
   if type(raw) == "table" then return raw end
   if type(raw) ~= "string" or zoho.isBlank(raw) then return nil end
-  if type(json) == "table" and type(json.decode) == "function" then
+  if json and json.decode then
     local ok, res = pcall(json.decode, raw)
-    if ok then return res end
+    if ok and res ~= nil then return res end
   end
-  if type(js) == "table" and type(js.window) == "table" and type(js.window.JSON) == "table" then
-    local ok, res = pcall(js.window.JSON.parse, raw)
-    if ok then return res end
+  if js and js.window and js.window.JSON and js.window.JSON.parse then
+    local ok, res = pcall(function() return js.window.JSON.parse(raw) end)
+    if ok and res ~= nil then return res end
   end
-  return nil, "JSON decoder unavailable"
+  local ok, res = pcall(pureJsonDecode, raw)
+  if ok then return res end
+  zoho.log("error", "JSON decode failed", { err = tostring(res) })
+  return nil, "JSON decode failed: " .. tostring(res)
 end
 
 -- clientStore helpers
 function zoho.storeGet(key)
-  if type(clientStore) ~= "table" or type(clientStore.get) ~= "function" then return nil end
-  local ok, val = pcall(clientStore.get, key)
-  return ok and val or nil
+  if not clientStore or not clientStore.get then
+    zoho.log("warn", "clientStore.get unavailable", { key = key })
+    return nil
+  end
+  local ok, val = pcall(function() return clientStore.get(key) end)
+  if not ok then
+    zoho.log("error", "clientStore.get failed", { key = key, err = tostring(val) })
+    return nil
+  end
+  return val
 end
 
 function zoho.storeSet(key, val)
-  if type(clientStore) ~= "table" or type(clientStore.set) ~= "function" then
+  if not clientStore or not clientStore.set then
+    zoho.log("error", "clientStore.set unavailable", { key = key })
     return false, "clientStore unavailable"
   end
-  local ok, err = pcall(clientStore.set, key, val)
-  return ok, ok and nil or tostring(err)
+  local ok, err = pcall(function() clientStore.set(key, val) end)
+  if not ok then
+    zoho.log("error", "clientStore.set failed", { key = key, err = tostring(err) })
+    return false, tostring(err)
+  end
+  return true
 end
 
 function zoho.storeDel(key)
-  if type(clientStore) ~= "table" then return end
-  if type(clientStore.delete) == "function" then pcall(clientStore.delete, key)
-  elseif type(clientStore.set) == "function" then pcall(clientStore.set, key, nil) end
+  if not clientStore then return end
+  if clientStore.delete then pcall(function() clientStore.delete(key) end)
+  elseif clientStore.set then pcall(function() clientStore.set(key, nil) end) end
 end
 
 function zoho.getCredentials()
-  local creds = zoho.jsonDecode(zoho.storeGet(zoho.KEYS.creds))
+  local raw = zoho.storeGet(zoho.KEYS.creds)
+  if raw == nil then return nil end
+  local creds, err = zoho.jsonDecode(raw)
   if type(creds) ~= "table" or zoho.isBlank(creds.clientId) or zoho.isBlank(creds.refreshToken) then
+    zoho.log("warn", "Stored Zoho credentials could not be read or are incomplete", { rawType = type(raw), err = err })
     return nil
   end
   creds.dataCenter = zoho.normalizeDc(creds.dataCenter) or zoho.defaults.dataCenter

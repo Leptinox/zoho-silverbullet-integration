@@ -375,4 +375,21 @@ test("logs errors to console and diagnoses loaded/missing modules", function()
   zoho.modules.Api = true
 end)
 
+-- 8. Pure-Lua JSON decode fallback works without js.window.JSON
+test("reads stored credentials via pure-Lua JSON fallback when js.window is absent", function()
+  local savedJs = js
+  js = nil
+  store[zoho.KEYS.creds] = zoho.jsonEncode({
+    dataCenter = "com",
+    clientId = "1000.TEST",
+    clientSecret = "secret",
+    refreshToken = "1000.REFRESH",
+    defaultPortalId = "777",
+  })
+  local creds = zoho.getCredentials()
+  js = savedJs
+  assert(type(creds) == "table", "Expected decoded credentials table")
+  assert(creds.clientId == "1000.TEST" and creds.refreshToken == "1000.REFRESH" and creds.defaultPortalId == "777")
+end)
+
 print(string.format("\nAll %d Lua test suites passed.", passed))
