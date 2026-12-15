@@ -1,0 +1,137 @@
+{
+  "schemaVersion": "1.0",
+  "triggeredAt": "2026-12-15T18:00:00Z",
+  "weekWindow": { "start": "2026-12-14", "end": "2026-12-20", "mode": "iso" },
+  "customer": "Acme Corp",
+  "pageName": "Customers/Acme Corp",
+  "project": {
+    "id": "12345600000012345",
+    "portalId": "987654",
+    "name": "Acme Website Revamp",
+    "status": "Active",
+    "health": "Delayed",
+    "percentComplete": 62,
+    "startDate": "2026-11-02",
+    "endDate": "2027-01-30",
+    "owner": "Dana Whitfield",
+    "url": "https://projects.zoho.com/portal/987654/project/12345600000012345/"
+  },
+  "completedThisWeek": {
+    "tasks": [
+      {
+        "id": "T-101",
+        "name": "Finalize homepage wireframes",
+        "status": "Closed",
+        "priority": "High",
+        "dueDate": "2026-12-15",
+        "completedAt": "2026-12-15T09:12:00Z",
+        "assignee": "Maya Chen",
+        "milestone": "Design Sign-off",
+        "url": "https://projects.zoho.com/portal/987654/project/12345600000012345/tasks/T-101"
+      }
+    ],
+    "milestones": [
+      {
+        "id": "M-12",
+        "name": "Design Sign-off",
+        "status": "Completed",
+        "dueDate": "2026-12-18",
+        "completedAt": "2026-12-15T09:30:00Z",
+        "percentComplete": 100,
+        "owner": "Maya Chen",
+        "url": "https://projects.zoho.com/portal/987654/project/12345600000012345/milestones/M-12"
+      }
+    ]
+  },
+  "stoppers": {
+    "overdueTasks": [
+      {
+        "id": "T-090",
+        "name": "Approve cookie consent copy",
+        "status": "Open",
+        "priority": "High",
+        "dueDate": "2026-12-11",
+        "completedAt": "",
+        "assignee": "Dana Whitfield",
+        "milestone": "Legal Review",
+        "url": "https://projects.zoho.com/portal/987654/project/12345600000012345/tasks/T-090"
+      }
+    ],
+    "blockedTasks": [
+      {
+        "id": "T-089",
+        "name": "Connect SAML identity provider",
+        "status": "On Hold",
+        "priority": "High",
+        "dueDate": "2026-12-19",
+        "completedAt": "",
+        "assignee": "Priya Nair",
+        "milestone": "Security Review",
+        "url": "https://projects.zoho.com/portal/987654/project/12345600000012345/tasks/T-089"
+      }
+    ],
+    "criticalIssues": [],
+    "manualNotes": "- Waiting on Acme IT to refresh SAML metadata."
+  },
+  "openIssues": [
+    {
+      "id": "B-44",
+      "title": "Checkout total rounds incorrectly for GBP",
+      "severity": "High",
+      "status": "Open",
+      "dueDate": "2026-12-19",
+      "createdDate": "2026-12-11",
+      "url": "https://projects.zoho.com/portal/987654/project/12345600000012345/bugs/B-44"
+    }
+  ],
+  "milestones": {
+    "completed": [
+      {
+        "id": "M-12",
+        "name": "Design Sign-off",
+        "status": "Completed",
+        "dueDate": "2026-12-18",
+        "completedAt": "2026-12-15T09:30:00Z",
+        "percentComplete": 100,
+        "owner": "Maya Chen",
+        "url": "https://projects.zoho.com/portal/987654/project/12345600000012345/milestones/M-12"
+      }
+    ],
+    "upcoming": [
+      {
+        "id": "M-13",
+        "name": "Content Migration",
+        "status": "Open",
+        "dueDate": "2026-12-23",
+        "completedAt": "",
+        "percentComplete": 40,
+        "owner": "Ibrahim Yusuf",
+        "url": "https://projects.zoho.com/portal/987654/project/12345600000012345/milestones/M-13"
+      }
+    ],
+    "delayed": [
+      {
+        "id": "M-11",
+        "name": "Security Review",
+        "status": "Open",
+        "dueDate": "2026-12-05",
+        "completedAt": "",
+        "percentComplete": 25,
+        "owner": "Priya Nair",
+        "url": "https://projects.zoho.com/portal/987654/project/12345600000012345/milestones/M-11"
+      }
+    ]
+  },
+  "metrics": {
+    "tasksTotal": 12,
+    "tasksCompleted": 7,
+    "tasksOpen": 5,
+    "tasksOverdue": 1,
+    "completedThisWeekCount": 2,
+    "issuesOpen": 1,
+    "criticalIssuesCount": 0,
+    "milestonesCompleted": 1,
+    "milestonesTotal": 3
+  },
+  "agentInstructions": "Draft a concise weekly sponsor update highlighting Design Sign-off and escalating the SAML blocker."
+}

@@ -1,0 +1,207 @@
+# Zoho Projects — Commands & Page Workflows
+
+Registers all SilverBullet v3 commands and handles syncing, linking existing pages, and creating new customer project pages.
+
+```space-lua
+-- priority: 30
+zoho = zoho or {}
+
+function zoho.readPageText(pageName)
+  if type(editor) == "table" and type(editor.getCurrentPage) == "function" then
+    local ok, cur = pcall(editor.getCurrentPage)
+    if ok and (pageName == nil or cur == pageName) and type(editor.getText) == "function" then
+      local tOk, txt = pcall(editor.getText)
+      if tOk and type(txt) == "string" then return txt end
+    end
+  end
+  if pageName and type(space) == "table" and type(space.readPage) == "function" then
+    local ok, txt = pcall(space.readPage, pageName)
+    if ok and type(txt) == "string" then return txt end
+  end
+  return ""
+end
+
+function zoho.writePageText(pageName, newText)
+  if type(editor) == "table" and type(editor.getCurrentPage) == "function" then
+    local ok, cur = pcall(editor.getCurrentPage)
+    if ok and (pageName == nil or cur == pageName) and type(editor.setText) == "function" then
+      local wOk, err = pcall(editor.setText, newText)
+      return wOk, wOk and nil or tostring(err)
+    end
+  end
+  if pageName and type(space) == "table" and type(space.writePage) == "function" then
+    local ok, err = pcall(space.writePage, pageName, newText)
+    return ok, ok and nil or tostring(err)
+  end
+  return false, "no page writer available"
+end
+
+function zoho.ensurePageScaffold(text)
+  local out = text
+  if not out:find("${zoho.dashboard(", 1, true) then
+    local fm = zoho.parseFrontmatter(out)
+    local insert = "\n${zoho.syncButton()} ${zoho.copilotButton()} ${zoho.linkButton()}\n\n${zoho.dashboard()}\n"
+    if fm.endLine > 0 then
+      local lines = {}
+      for i = 1, fm.endLine do lines[#lines + 1] = fm.lines[i] end
+      lines[#lines + 1] = insert
+      for i = fm.endLine + 1, #fm.lines do lines[#lines + 1] = fm.lines[i] end
+      out = table.concat(lines, "\n")
+    else
+      out = insert .. "\n" .. out
+    end
+  end
+  if not out:find(zoho.BLOCK_START, 1, true) then
+    out = zoho.trim(out) .. "\n\n" .. zoho.BLOCK_START .. "\n*(Click **Sync Zoho** to populate.)*\n" .. zoho.BLOCK_END .. "\n"
+  end
+  if not out:find("## " .. zoho.STOPPERS_HEADING, 1, true) then
+    out = zoho.trim(out) .. "\n\n## " .. zoho.STOPPERS_HEADING .. "\n- Add manual customer blockers, escalations, or context here.\n"
+  end
+  if not out:find("## " .. zoho.DISPATCH_HEADING, 1, true) then
+    out = zoho.trim(out) .. "\n\n## " .. zoho.DISPATCH_HEADING .. "\n"
+  end
+  return out
+end
+
+function zoho.syncCurrentPage(opts)
+  opts = opts or {}
+  local pageName = opts.pageName or (editor and editor.getCurrentPage and editor.getCurrentPage())
+  if zoho.isBlank(pageName) then zoho.notify("Open a customer project page first.", "error"); return nil end
+
+  local text = zoho.readPageText(pageName)
+  local fm = zoho.parseFrontmatter(text).map
+  local settings = zoho.getSettings()
+  local projectId = zoho.firstNonBlank(opts.projectId, fm.zoho_project_id)
+  local portalId = zoho.firstNonBlank(opts.portalId, fm.zoho_portal_id, settings.defaultPortalId)
+
+  if zoho.isBlank(projectId) then zoho.notify("No zoho_project_id on this page. Click 'Link Zoho Project'.", "error"); return nil end
+  if zoho.isBlank(portalId) then zoho.notify("No Portal ID set. Configure a default in 'Zoho: Configure'.", "error"); return nil end
+
+  local bundle, err = zoho.fetchProjectBundle(projectId, portalId, opts)
+  if not bundle then zoho.notify("Zoho sync failed: " .. tostring(err), "error"); return nil, err end
+
+  local snap = zoho.buildSnapshot(bundle, {
+    customer = zoho.firstNonBlank(opts.customer, fm.customer),
+    pageName = pageName,
+    manualNotes = zoho.extractStoppersNotes(text),
+    windowMode = opts.windowMode or settings.windowMode,
+    nowDay = opts.nowDay,
+    now = opts.now,
+    settings = settings,
+  })
+  zoho.saveSnapshot(snap)
+
+  local updated = zoho.patchZohoBlock(zoho.ensurePageScaffold(text), zoho.renderSnapshotMarkdown(snap))
+  updated = zoho.updateFrontmatter(updated, {
+    customer = snap.customer,
+    zoho_project_id = tostring(projectId),
+    zoho_portal_id = tostring(portalId),
+    zoho_last_sync = snap.lastSync,
+  })
+  zoho.writePageText(pageName, updated)
+
+  zoho.notify(string.format(
+    "Zoho synced: %d tasks, %d milestones (%s)",
+    snap.metrics.tasksTotal, snap.metrics.milestonesTotal, snap.project.health
+  ), "info")
+  return snap
+end
+
+function zoho.linkProjectToCurrentPage(opts)
+  opts = opts or {}
+  local pageName = opts.pageName or (editor and editor.getCurrentPage and editor.getCurrentPage())
+  if zoho.isBlank(pageName) then zoho.notify("Open a page before linking.", "error"); return false end
+
+  local text = zoho.readPageText(pageName)
+  local fm = zoho.parseFrontmatter(text).map
+  local settings = zoho.getSettings()
+
+  local projectId = opts.projectId or editor.prompt("Zoho Project ID", tostring(fm.zoho_project_id or ""))
+  if projectId == nil then return false end
+  projectId = zoho.trim(projectId)
+  if projectId == "" then zoho.notify("Zoho Project ID is required.", "error"); return false end
+
+  local portalId = opts.portalId or editor.prompt("Zoho Portal ID (blank = default)", tostring(fm.zoho_portal_id or settings.defaultPortalId or ""))
+  if portalId == nil then return false end
+  portalId = zoho.firstNonBlank(portalId, settings.defaultPortalId) or ""
+
+  local customer = opts.customer or editor.prompt("Customer name", tostring(zoho.firstNonBlank(fm.customer, pageName)))
+  if customer == nil then return false end
+
+  local updated = zoho.updateFrontmatter(zoho.ensurePageScaffold(text), {
+    customer = zoho.trim(customer),
+    zoho_project_id = projectId,
+    zoho_portal_id = portalId,
+  })
+  zoho.writePageText(pageName, updated)
+  zoho.notify("Linked Zoho Project " .. projectId .. ".", "info")
+
+  if not opts.skipSync and zoho.getCredentials() and not zoho.isBlank(portalId) then
+    zoho.syncCurrentPage({ pageName = pageName, projectId = projectId, portalId = portalId, now = opts.now })
+  end
+  return true
+end
+
+function zoho.createCustomerProject(opts)
+  opts = opts or {}
+  local settings = zoho.getSettings()
+  local customer = opts.customer or editor.prompt("Customer name", "")
+  if customer == nil or zoho.isBlank(customer) then return nil end
+  customer = zoho.trim(customer)
+
+  local projectId = opts.projectId
+  if projectId == nil then
+    projectId = editor.prompt("Zoho Project ID (optional, leave blank to link later)", "")
+    if projectId == nil then return nil end
+  end
+  projectId = zoho.trim(projectId)
+
+  local folder = zoho.trim(opts.folder or settings.projectFolder or "Customers"):gsub("/+$", "")
+  local safeName = customer:gsub("[/\\:%*%?\"<>|]+", "-")
+  local pageName = (folder ~= "" and (folder .. "/") or "") .. safeName
+
+  local content = table.concat({
+    "---",
+    "tags:",
+    "  - customer-project",
+    "  - zoho-project",
+    'customer: "' .. customer:gsub('"', '\\"') .. '"',
+    'zoho_project_id: "' .. projectId .. '"',
+    'zoho_portal_id: "' .. tostring(opts.portalId or settings.defaultPortalId or "") .. '"',
+    'zoho_last_sync: ""',
+    "---",
+    "",
+    "# " .. customer .. " — Project Overview",
+    "",
+    "${zoho.syncButton()} ${zoho.copilotButton()} ${zoho.linkButton()}",
+    "",
+    "${zoho.dashboard()}",
+    "",
+    zoho.BLOCK_START,
+    "*(Click **Sync Zoho** to populate tasks, milestones, and issues.)*",
+    zoho.BLOCK_END,
+    "",
+    "## " .. zoho.STOPPERS_HEADING,
+    "- Add manual customer blockers, escalations, or context here. These bullets are automatically included when triggering Copilot Studio.",
+    "",
+    "## " .. zoho.DISPATCH_HEADING,
+    "",
+  }, "\n")
+
+  space.writePage(pageName, content)
+  if editor and editor.navigate then pcall(editor.navigate, pageName) end
+  if projectId ~= "" and zoho.getCredentials() then
+    zoho.syncCurrentPage({ pageName = pageName, projectId = projectId, now = opts.now })
+  end
+  return pageName
+end
+
+if type(command) == "table" and type(command.define) == "function" then
+  command.define { name = "Zoho: Configure", description = "Set Zoho Self Client credentials and Copilot webhook", run = function() zoho.configure() end }
+  command.define { name = "Zoho: Create Customer Project", description = "Create a customer project page with optional Zoho Project ID", run = function() zoho.createCustomerProject() end }
+  command.define { name = "Zoho: Link Project ID", description = "Link a Zoho Project ID to the current page", run = function() zoho.linkProjectToCurrentPage() end }
+  command.define { name = "Zoho: Sync Current Project", description = "Fetch Zoho project tasks, milestones, and issues", run = function() zoho.syncCurrentPage() end }
+  command.define { name = "Zoho: Trigger Copilot Studio Agent", description = "Send weekly project brief to Power Automate / Copilot Studio", run = function() zoho.triggerCopilot() end }
+  command.define { name = "Zoho: Clear Cache", description = "Clear cached Zoho snapshots and access token", run = function() zoho.clearAllCache(); zoho.notify("Zoho cache cleared.") end }
+end
+```

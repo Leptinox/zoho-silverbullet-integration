@@ -1,0 +1,337 @@
+-- End-to-end Lua 5.4 test suite for all SilverBullet v3 Space Lua modules.
+-- Extracts and runs the actual ```space-lua blocks from space/Library/ZohoProjects/*.md.
+
+local ROOT = arg[1] or "."
+
+-- Minimal JSON decoder used only inside the test harness to simulate SilverBullet's js.window.JSON.parse
+local function testJsonDecode(str)
+  local i, n = 1, #str
+  local function skipWs()
+    while i <= n and str:sub(i, i):match("%s") do i = i + 1 end
+  end
+  local parseVal
+  local function parseStr()
+    i = i + 1
+    local out = {}
+    while i <= n do
+      local c = str:sub(i, i)
+      if c == '"' then i = i + 1; return table.concat(out) end
+      if c == "\\" then
+        i = i + 1
+        local e = str:sub(i, i)
+        local map = { ['"'] = '"', ["\\"] = "\\", ["/"] = "/", b = "\b", f = "\f", n = "\n", r = "\r", t = "\t" }
+        if map[e] then out[#out + 1] = map[e]; i = i + 1
+        elseif e == "u" then
+          local hex = str:sub(i + 1, i + 4)
+          out[#out + 1] = utf8.char(tonumber(hex, 16))
+          i = i + 5
+        end
+      else
+        out[#out + 1] = c; i = i + 1
+      end
+    end
+    error("unterminated string")
+  end
+  local function parseArr()
+    i = i + 1; skipWs()
+    local arr = {}
+    if str:sub(i, i) == "]" then i = i + 1; return arr end
+    while true do
+      skipWs(); arr[#arr + 1] = parseVal(); skipWs()
+      local c = str:sub(i, i)
+      if c == "]" then i = i + 1; return arr end
+      assert(c == ",", "expected , in array at " .. i)
+      i = i + 1
+    end
+  end
+  local function parseObj()
+    i = i + 1; skipWs()
+    local obj = {}
+    if str:sub(i, i) == "}" then i = i + 1; return obj end
+    while true do
+      skipWs(); local k = parseStr(); skipWs()
+      assert(str:sub(i, i) == ":", "expected : at " .. i); i = i + 1
+      skipWs(); obj[k] = parseVal(); skipWs()
+      local c = str:sub(i, i)
+      if c == "}" then i = i + 1; return obj end
+      assert(c == ",", "expected , in object at " .. i)
+      i = i + 1
+    end
+  end
+  parseVal = function()
+    skipWs()
+    local c = str:sub(i, i)
+    if c == '"' then return parseStr() end
+    if c == "[" then return parseArr() end
+    if c == "{" then return parseObj() end
+    if str:sub(i, i + 3) == "true" then i = i + 4; return true end
+    if str:sub(i, i + 4) == "false" then i = i + 5; return false end
+    if str:sub(i, i + 3) == "null" then i = i + 4; return nil end
+    local num = str:match("^%-?%d+%.?%d*[eE]?[%+%-]?%d*", i)
+    assert(num and #num > 0, "unexpected token at " .. i .. ": " .. str:sub(i, i + 10))
+    i = i + #num
+    return tonumber(num)
+  end
+  return parseVal()
+end
+
+-- Extract all space-lua blocks in priority order
+local modules = {
+  "Config.md", "Auth.md", "Api.md", "Analytics.md", "Renderer.md", "Copilot.md", "Commands.md"
+}
+
+-- Mock SilverBullet MD v3 runtime globals
+local store, pages, notifications, commands, fetchQueue, promptQueue = {}, {}, {}, {}, {}, {}
+local currentPage = nil
+
+js = { window = { JSON = { parse = testJsonDecode } } }
+clientStore = {
+  get = function(k) return store[k] end,
+  set = function(k, v) store[k] = v end,
+  delete = function(k) store[k] = nil end,
+}
+config = { get = function() return nil end }
+editor = {
+  getCurrentPage = function() return currentPage end,
+  getText = function() return pages[currentPage] or "" end,
+  setText = function(t) pages[currentPage] = t end,
+  navigate = function(p) currentPage = p end,
+  flashNotification = function(msg, lvl) notifications[#notifications + 1] = { msg = msg, lvl = lvl } end,
+  prompt = function(label, def)
+    if #promptQueue > 0 then return table.remove(promptQueue, 1) end
+    return def
+  end,
+}
+space = {
+  readPage = function(p) return pages[p] or "" end,
+  writePage = function(p, t) pages[p] = t end,
+}
+widget = { new = function(spec) return spec end }
+command = { define = function(spec) commands[spec.name] = spec end }
+net = {
+  proxyFetch = function(url, opts)
+    local fn = table.remove(fetchQueue, 1)
+    assert(fn, "Unexpected net.proxyFetch call: " .. tostring(url))
+    return fn(url, opts)
+  end,
+}
+
+local function extractSpaceLua(path)
+  local fh = assert(io.open(path, "r"))
+  local content = fh:read("*a")
+  fh:close()
+  local blocks = {}
+  for code in content:gmatch("```space%-lua\n(.-)\n```") do
+    blocks[#blocks + 1] = code
+  end
+  assert(#blocks > 0, "No space-lua block found in " .. path)
+  return table.concat(blocks, "\n")
+end
+
+for _, name in ipairs(modules) do
+  local path = ROOT .. "/space/Library/ZohoProjects/" .. name
+  local code = extractSpaceLua(path)
+  local chunk, err = load(code, "@" .. name)
+  assert(chunk, "Lua load failed for " .. name .. ": " .. tostring(err))
+  chunk()
+end
+
+local passed = 0
+local function test(name, fn)
+  store, pages, notifications, fetchQueue, promptQueue, currentPage = {}, {}, {}, {}, {}, nil
+  fn()
+  passed = passed + 1
+  print("PASS: " .. name)
+end
+
+-- 1. Commands registered
+test("registers all 6 SilverBullet v3 commands", function()
+  local expected = {
+    "Zoho: Configure", "Zoho: Create Customer Project", "Zoho: Link Project ID",
+    "Zoho: Sync Current Project", "Zoho: Trigger Copilot Studio Agent", "Zoho: Clear Cache",
+  }
+  for _, c in ipairs(expected) do assert(commands[c], "Missing command: " .. c) end
+end)
+
+-- 2. Auth caching + 10/10m rate-limit guard
+test("Self Client token caching and 10/10m rate-limit guard", function()
+  local creds = { dataCenter = "eu", clientId = "cid", clientSecret = "csec", refreshToken = "rtok" }
+  store[zoho.KEYS.creds] = zoho.jsonEncode(creds)
+
+  local calls = 0
+  local function queueToken(tok)
+    fetchQueue[#fetchQueue + 1] = function(url, opts)
+      calls = calls + 1
+      assert(url == "https://accounts.zoho.eu/oauth/v2/token")
+      assert(opts.body:find("grant_type=refresh_token", 1, true))
+      return { ok = true, status = 200, body = zoho.jsonEncode({ access_token = tok, expires_in = 3600 }) }
+    end
+  end
+
+  queueToken("tok-1")
+  local t1 = assert(zoho.getAccessToken({ now = 1000 }))
+  assert(t1 == "tok-1" and calls == 1)
+  -- Cached within 3300s (3600 - 300 buffer)
+  local t2 = assert(zoho.getAccessToken({ now = 4200 }))
+  assert(t2 == "tok-1" and calls == 1)
+  -- Refreshes inside 300s safety buffer
+  queueToken("tok-2")
+  local t3 = assert(zoho.getAccessToken({ now = 4400 }))
+  assert(t3 == "tok-2" and calls == 2)
+
+  -- Hit 10 refreshes in 10 min window (already have 1 at 4400 inside [3800..4400]; 1000 expired)
+  for k = 2, 10 do
+    queueToken("tok-" .. k)
+    assert(zoho.getAccessToken({ now = 4400 + k, force = true }))
+  end
+  local blocked, err = zoho.getAccessToken({ now = 4420, force = true })
+  assert(blocked == nil and err:find("guard", 1, true), "Expected rate-limit guard error")
+end)
+
+-- 3. Weekly window + analytics + health scoring
+test("ISO week, rolling7, stopper detection, and health badge rules", function()
+  local tue = zoho.parseDate("2026-12-15") -- Tuesday
+  local iso = zoho.weekWindow("iso", tue)
+  assert(iso.start == "2026-12-14" and iso["end"] == "2026-12-20")
+  local r7 = zoho.weekWindow("rolling7", tue)
+  assert(r7.start == "2026-12-09" and r7["end"] == "2026-12-15")
+
+  local bundle = {
+    project = { id = "P1", portalId = "PORT1", name = "Alpha", status = "Active", percentComplete = 0 },
+    milestones = {
+      { id = "M1", name = "Kickoff", status = "Completed", completed = true, completedAt = "2026-12-14T12:00:00Z", dueDate = "2026-12-14" },
+      { id = "M2", name = "Beta", status = "Open", completed = false, dueDate = "2026-12-10" },
+    },
+    tasks = {
+      { id = "T1", name = "Done this week", status = "Closed", completed = true, completedAt = "2026-12-15T09:00:00Z", priority = "Normal" },
+      { id = "T2", name = "Done last week", status = "Closed", completed = true, completedAt = "2026-12-10T09:00:00Z", priority = "Normal" },
+      { id = "T3", name = "Late task", status = "On Hold", completed = false, dueDate = "2026-12-12", priority = "High" },
+    },
+    issues = {
+      { id = "B1", title = "Crash", severity = "Showstopper", status = "Open", isOpen = true },
+    },
+  }
+  local snap = zoho.buildSnapshot(bundle, { nowDay = tue, customer = "Acme", manualNotes = "- Waiting on VPN" })
+  assert(snap.project.health == "Delayed")
+  assert(#snap.completedThisWeek.tasks == 1 and snap.completedThisWeek.tasks[1].id == "T1")
+  assert(#snap.completedThisWeek.milestones == 1 and snap.completedThisWeek.milestones[1].id == "M1")
+  assert(#snap.stoppers.overdueTasks == 1 and #snap.stoppers.blockedTasks == 1 and #snap.stoppers.criticalIssues == 1)
+  assert(snap.metrics.completedThisWeekCount == 2 and snap.metrics.tasksTotal == 3)
+  assert(snap.project.percentComplete == 67)
+end)
+
+-- 4. Paginated sync + idempotent markdown patching + manual notes preservation + dashboard escaping
+test("paginated Zoho v3 sync, idempotent patching, and HTML escaping", function()
+  store[zoho.KEYS.creds] = zoho.jsonEncode({ dataCenter = "com", clientId = "c", clientSecret = "s", refreshToken = "r", defaultPortalId = "999" })
+  store[zoho.KEYS.token] = zoho.jsonEncode({ accessToken = "live-tok", expiresAt = 9999999999, dc = "com", fingerprint = "c|com|1" })
+
+  currentPage = "Customers/Acme"
+  pages[currentPage] = table.concat({
+    "---",
+    'customer: "Acme <Corp>"',
+    'zoho_project_id: "42"',
+    "---",
+    "",
+    "# Acme",
+    "${zoho.dashboard()}",
+    "",
+    "<!-- ZOHO:START -->",
+    "old data",
+    "<!-- ZOHO:END -->",
+    "",
+    "## Stoppers & Notes",
+    "- Customer firewall port 443 blocked",
+    "",
+    "## Personal Meeting Notes",
+    "Keep this untouched!",
+  }, "\n")
+
+  -- Project, milestones, tasks page 1, tasks page 2, bugs
+  fetchQueue[#fetchQueue + 1] = function(u)
+    assert(u:find("/portal/999/projects/42", 1, true))
+    return { ok = true, status = 200, body = zoho.jsonEncode({ project = { id_string = "42", name = "Acme <Rollout>", status = { name = "Active" }, percent_complete = 50 } }) }
+  end
+  fetchQueue[#fetchQueue + 1] = function()
+    return { ok = true, status = 200, body = zoho.jsonEncode({ milestones = { { id = "1", name = "M1", end_date = "2026-12-30", status = "Open" } } }) }
+  end
+  fetchQueue[#fetchQueue + 1] = function(u)
+    assert(u:find("page=1", 1, true))
+    return { ok = true, status = 200, body = zoho.jsonEncode({ tasks = { { id = "10", name = "Task A", status = { name = "Open", is_closed_type = false }, end_date = "2026-12-20" } }, page_info = { has_more_pages = true } }) }
+  end
+  fetchQueue[#fetchQueue + 1] = function(u)
+    assert(u:find("page=2", 1, true))
+    return { ok = true, status = 200, body = zoho.jsonEncode({ tasks = { { id = "11", name = "Task B", status = { name = "Closed", is_closed_type = true }, completed_time = "2026-12-15T10:00:00Z" } }, page_info = { has_more_pages = false } }) }
+  end
+  fetchQueue[#fetchQueue + 1] = function()
+    return { ok = true, status = 200, body = zoho.jsonEncode({ bugs = {} }) }
+  end
+
+  local snap = assert(zoho.syncCurrentPage({ nowDay = zoho.parseDate("2026-12-15"), now = 1797357600 }))
+  assert(snap.metrics.tasksTotal == 2 and snap.metrics.tasksCompleted == 1)
+  assert(pages[currentPage]:find("Keep this untouched!", 1, true))
+  assert(not pages[currentPage]:find("old data", 1, true))
+  assert(pages[currentPage]:find("Task A", 1, true))
+  assert(pages[currentPage]:find('zoho_last_sync: "2026%-12%-15T'))
+
+  local w = zoho.dashboard()
+  assert(w.html:find("Acme &lt;Corp&gt;", 1, true), "Expected HTML escaping in dashboard")
+  assert(not w.html:find("<Rollout>", 1, true), "Unescaped HTML tag found")
+end)
+
+-- 5. Link Project ID auto-scaffolds plain customer page
+test("Link Project ID scaffolds dashboard/buttons/markers on plain pages", function()
+  currentPage = "Customers/Beta"
+  pages[currentPage] = "# Beta Notes\n\nExisting customer background."
+  local ok = zoho.linkProjectToCurrentPage({ projectId = "777", portalId = "999", customer = "Beta Inc", skipSync = true })
+  assert(ok)
+  local txt = pages[currentPage]
+  assert(txt:find('zoho_project_id: "777"', 1, true))
+  assert(txt:find("${zoho.syncButton()}", 1, true))
+  assert(txt:find("${zoho.dashboard()}", 1, true))
+  assert(txt:find("<!-- ZOHO:START -->", 1, true))
+  assert(txt:find("Existing customer background.", 1, true))
+end)
+
+-- 6. Copilot Studio trigger (200 sync + 202 async + empty arrays encode as [])
+test("Copilot dispatch encodes empty arrays as [] and logs 200 sync & 202 async", function()
+  store[zoho.KEYS.creds] = zoho.jsonEncode({
+    dataCenter = "com", clientId = "c", clientSecret = "s", refreshToken = "r",
+    webhookUrl = "https://prod.logic.azure.com/workflows/test", webhookSecret = "top-secret",
+  })
+  currentPage = "Customers/Acme"
+  pages[currentPage] = "---\ncustomer: \"Acme\"\nzoho_project_id: \"42\"\n---\n\n## Stoppers & Notes\n- Waiting on legal\n\n## Copilot Dispatch Log\n\n## Appendix\nKeep below log."
+
+  local snap = zoho.buildSnapshot({
+    project = { id = "42", portalId = "999", name = "Acme Rollout", status = "Active", percentComplete = 80 },
+    milestones = {}, tasks = {}, issues = {},
+  }, { nowDay = zoho.parseDate("2026-12-15"), now = 1797357600, customer = "Acme" })
+  zoho.saveSnapshot(snap)
+
+  -- Sync 200 response
+  fetchQueue[#fetchQueue + 1] = function(url, opts)
+    assert(url == "https://prod.logic.azure.com/workflows/test")
+    assert(opts.headers["X-Webhook-Secret"] == "top-secret")
+    assert(opts.body:find('"openIssues":%[%]'), "Empty list must encode as []")
+    assert(opts.body:find('"manualNotes":"%- Waiting on legal"'))
+    return { ok = true, status = 200, body = zoho.jsonEncode({ summary = "Drafted sponsor email." }) }
+  end
+  local r200, payload = zoho.triggerCopilot({ agentInstructions = "Draft email", now = 1797357600 })
+  assert(r200.ok and r200.mode == "sync" and payload.agentInstructions == "Draft email")
+  assert(pages[currentPage]:find("Drafted sponsor email.", 1, true))
+
+  -- Async 202 response
+  fetchQueue[#fetchQueue + 1] = function() return { ok = true, status = 202, body = "" } end
+  local r202 = zoho.triggerCopilot({ agentInstructions = "", now = 1797357660 })
+  assert(r202.ok and r202.mode == "async")
+  assert(pages[currentPage]:find("202 Accepted", 1, true))
+  local logPos = pages[currentPage]:find("202 Accepted", 1, true)
+  local appPos = pages[currentPage]:find("## Appendix", 1, true)
+  assert(logPos and appPos and logPos < appPos, "Log row must stay before following sections")
+
+  -- Emit live-generated payload JSON for schema verification
+  local out = assert(io.open("/tmp/zoho_test_payload.json", "w"))
+  out:write(zoho.jsonEncode(payload))
+  out:close()
+end)
+
+print(string.format("\nAll %d Lua test suites passed.", passed))
