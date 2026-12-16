@@ -577,7 +577,9 @@ test("renders Dashboard-compatible chips, progress bars, and status bars in tabl
   zoho.saveSnapshot(snap)
 
   local md = zoho.renderSnapshotMarkdown(snap)
-  assert(md:find('${zoho.chip("Delayed", "danger")}', 1, true), "Expected health/milestone danger chip")
+  assert(md:find("- **Project:** Pretty Project (`P9`)\n", 1, true), "Expected clean Project Overview line without health chip or progress bar")
+  assert(not md:find('${zoho.progress(60)}', 1, true), "Project Overview should not include project progress widget")
+  assert(md:find('${zoho.chip("Delayed", "danger")}', 1, true), "Expected milestone danger chip")
   assert(md:find('${zoho.chip("Completed", "success")}', 1, true), "Expected completed milestone chip")
   assert(md:find('${zoho.chip("Milestone", "accent")}', 1, true), "Expected weekly milestone type chip")
   assert(md:find('${zoho.chip("Task", "success")}', 1, true), "Expected weekly task type chip")
@@ -599,7 +601,7 @@ test("renders Dashboard-compatible chips, progress bars, and status bars in tabl
     local res = fn()
     assert(type(res) == "table" and type(res.html) == "string", "Expected HTML-string widget from: " .. expr)
   end
-  assert(exprCount >= 14, "Expected at least 14 inline widget expressions, got " .. exprCount)
+  assert(exprCount >= 12, "Expected at least 12 inline widget expressions, got " .. exprCount)
 
   -- Status bars delegate to widgets.bars when Dashboard library is present, and fall back cleanly when absent
   local barsDelegated = zoho.statusBars("P9")

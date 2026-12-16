@@ -566,11 +566,9 @@ end
 
 function zoho.renderSnapshotMarkdown(snap)
   local p, win = snap.project or {}, snap.weekWindow or {}
-  local health = p.health or "On Track"
   local out = {
     "### Project Overview",
-    string.format("- **Project:** %s (`%s`) %s %s",
-      p.name or "", p.id or "", chipExpr(health, zoho.healthTone(health)), progressExpr(p.percentComplete or 0)),
+    string.format("- **Project:** %s (`%s`)", p.name or "", p.id or ""),
     string.format("- **Owner:** %s | **Dates:** %s → %s | **Last Sync:** %s",
       p.owner ~= "" and p.owner or "Unassigned", shortDate(p.startDate),
       shortDate(p.endDate), snap.lastSync or ""),
