@@ -16,10 +16,11 @@ end
 
 local function mapTask(t)
   return {
-    id = tostring(t.id or ""), name = tostring(t.name or ""), status = tostring(t.status or ""),
-    priority = tostring(t.priority or "None"), dueDate = tostring(t.dueDate or ""),
-    completedAt = tostring(t.completedAt or ""), assignee = tostring(t.assignee or ""),
-    milestone = tostring(t.milestone or ""), url = tostring(t.url or ""),
+    id = tostring(t.id or ""), name = tostring(t.name or ""), description = tostring(t.description or ""),
+    status = tostring(t.status or ""), priority = tostring(t.priority or "None"),
+    dueDate = tostring(t.dueDate or ""), completedAt = tostring(t.completedAt or ""),
+    assignee = tostring(t.assignee or ""), milestone = tostring(t.milestone or ""),
+    url = tostring(t.url or ""),
   }
 end
 

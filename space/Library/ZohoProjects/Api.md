@@ -174,13 +174,49 @@ local function normMilestone(raw, dc, portalId, projectId)
   }
 end
 
+local HTML_ENTITIES = {
+  nbsp = " ", lt = "<", gt = ">", quot = '"', apos = "'", ["#39"] = "'",
+}
+
+function zoho.cleanDescription(v)
+  if type(v) ~= "string" then return "" end
+  local s = v:gsub("\r\n", "\n"):gsub("\r", "\n")
+  s = s:gsub("<%s*[bB][rR]%s*/?%s*>", "\n")
+  s = s:gsub("</%s*[pP]%s*>", "\n")
+  s = s:gsub("</%s*[dD][iI][vV]%s*>", "\n")
+  s = s:gsub("</%s*[tT][rR]%s*>", "\n")
+  s = s:gsub("</%s*[hH][1-6]%s*>", "\n")
+  s = s:gsub("<%s*[lL][iI][^>]*>", "- ")
+  s = s:gsub("</%s*[lL][iI]%s*>", "\n")
+  s = s:gsub("</?%a[^>]*>", "")
+  s = s:gsub("&([%w#]+);", function(ent)
+    local lower = ent:lower()
+    if HTML_ENTITIES[lower] then return HTML_ENTITIES[lower] end
+    local num = lower:match("^#(%d+)$")
+    if num then
+      local n = tonumber(num)
+      if n and n >= 32 and n <= 126 then return string.char(n) end
+    end
+    return "&" .. ent .. ";"
+  end)
+  s = s:gsub("&[aA][mM][pP];", "&")
+  local lines = {}
+  for line in (s .. "\n"):gmatch("(.-)\n") do
+    local t = line:gsub("[ \t]+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+    if t ~= "" then lines[#lines + 1] = t end
+  end
+  return table.concat(lines, "\n")
+end
+
 local function normTask(raw, dc, portalId, projectId)
   local id = tostring(raw.id_string or raw.id or "")
   local status, closed = statusInfo(raw)
   local pct = math.floor(tonumber(raw.percent_complete) or (closed and 100 or 0))
+  local rawDesc = raw.description or raw.desc or (type(raw.details) == "table" and raw.details.description) or ""
   return {
     id = id,
     name = zoho.firstNonBlank(raw.name, "Task " .. id),
+    description = zoho.cleanDescription(rawDesc),
     status = status,
     completed = closed or pct >= 100,
     priority = zoho.firstNonBlank(label(raw.priority), "None"),

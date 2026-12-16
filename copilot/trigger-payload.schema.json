@@ -58,6 +58,7 @@
             "properties": {
               "id": { "type": "string" },
               "name": { "type": "string" },
+              "description": { "type": "string" },
               "status": { "type": "string" },
               "priority": { "type": "string" },
               "dueDate": { "type": "string" },

@@ -21,6 +21,7 @@
       {
         "id": "T-101",
         "name": "Finalize homepage wireframes",
+        "description": "Deliver desktop and mobile Figma wireframes for stakeholder sign-off.",
         "status": "Closed",
         "priority": "High",
         "dueDate": "2026-12-15",
@@ -48,6 +49,7 @@
       {
         "id": "T-090",
         "name": "Approve cookie consent copy",
+        "description": "Review GDPR/CCPA banner wording with Legal.",
         "status": "Open",
         "priority": "High",
         "dueDate": "2026-12-11",
@@ -61,6 +63,7 @@
       {
         "id": "T-089",
         "name": "Connect SAML identity provider",
+        "description": "Configure Azure AD SSO metadata and test login flow.",
         "status": "On Hold",
         "priority": "High",
         "dueDate": "2026-12-19",

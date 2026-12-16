@@ -49,6 +49,7 @@ html[data-sb-scheme="dark"] .zoho-dashboard, .sb-dark .zoho-dashboard {
 .zoho-stoppers-bad { border-left-color: var(--z-bad); }
 .zoho-stoppers-ok { border-left-color: var(--z-good); }
 .zoho-stoppers ul { margin: 0.2rem 0 0; padding-left: 1.1rem; }
+.zoho-stopper-desc { color: var(--z-muted); font-size: 0.8rem; margin-top: 0.1rem; }
 .zoho-foot { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem; color: var(--z-muted); font-size: 0.76rem; border-top: 1px solid var(--z-border); margin-top: 0.8rem; padding-top: 0.5rem; }
 .zoho-btn { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.38rem 0.75rem; border-radius: 8px; border: 1px solid var(--z-border, rgba(15,23,42,0.2)); background: var(--background-secondary, #f1f5f9); color: var(--text-color, #0f172a); font-size: 0.84rem; font-weight: 600; cursor: pointer; margin-right: 0.35rem; }
 .zoho-btn-primary { background: #2563eb; color: #ffffff; border-color: #2563eb; }
@@ -68,7 +69,15 @@ function zoho.escHtml(s)
 end
 
 local function escCell(s)
-  return (tostring(s or ""):gsub("|", "\\|"):gsub("\r?\n", " "))
+  return zoho.trim(tostring(s or ""):gsub("|", "\\|"):gsub("\r?\n", " "):gsub("  +", " "))
+end
+
+local function descSnippet(s, maxLen)
+  local clean = zoho.trim(tostring(s or ""):gsub("\r?\n", " "):gsub("%s+", " "))
+  if clean == "" then return "" end
+  maxLen = maxLen or 160
+  if #clean > maxLen then clean = clean:sub(1, maxLen - 1):gsub("%s+$", "") .. "…" end
+  return '<div class="zoho-stopper-desc">' .. zoho.escHtml(clean) .. "</div>"
 end
 
 local function safeHref(url)
@@ -132,13 +141,13 @@ function zoho.renderDashboardHtml(snap, liveManualNotes)
 
   local stopperItems = {}
   for _, t in ipairs(st.overdueTasks or {}) do
-    stopperItems[#stopperItems + 1] = "<li><strong>Overdue:</strong> " .. zoho.escHtml(t.name) .. " (" .. zoho.escHtml(t.dueDate) .. ")</li>"
+    stopperItems[#stopperItems + 1] = "<li><strong>Overdue:</strong> " .. zoho.escHtml(t.name) .. " (" .. zoho.escHtml(t.dueDate) .. ")" .. descSnippet(t.description) .. "</li>"
   end
   for _, b in ipairs(st.criticalIssues or {}) do
     stopperItems[#stopperItems + 1] = "<li><strong>Critical Issue:</strong> " .. zoho.escHtml(b.title) .. " (" .. zoho.escHtml(b.severity) .. ")</li>"
   end
   for _, t in ipairs(st.blockedTasks or {}) do
-    stopperItems[#stopperItems + 1] = "<li><strong>Blocked/Priority:</strong> " .. zoho.escHtml(t.name) .. " (" .. zoho.escHtml(t.status) .. ")</li>"
+    stopperItems[#stopperItems + 1] = "<li><strong>Blocked/Priority:</strong> " .. zoho.escHtml(t.name) .. " (" .. zoho.escHtml(t.status) .. ")" .. descSnippet(t.description) .. "</li>"
   end
   local notes = zoho.firstNonBlank(liveManualNotes, st.manualNotes)
   if notes then
@@ -252,13 +261,14 @@ function zoho.renderSnapshotMarkdown(snap)
   -- Weekly highlights
   local wkRows = {}
   for _, ms in ipairs((snap.completedThisWeek and snap.completedThisWeek.milestones) or {}) do
-    wkRows[#wkRows + 1] = { "Milestone", ms.name, ms.owner, ms.completedAt }
+    wkRows[#wkRows + 1] = { "Milestone", ms.name, "—", ms.owner, ms.completedAt }
   end
   for _, t in ipairs((snap.completedThisWeek and snap.completedThisWeek.tasks) or {}) do
-    wkRows[#wkRows + 1] = { "Task", t.name, t.assignee, t.completedAt }
+    local desc = (t.description and t.description ~= "") and t.description or "—"
+    wkRows[#wkRows + 1] = { "Task", t.name, desc, t.assignee, t.completedAt }
   end
   out[#out + 1] = string.format("\n### Completed This Week (%s → %s)\n%s",
-    win.start or "", win["end"] or "", mdTable({ "Type", "Item", "Owner", "Completed" }, wkRows, "Nothing completed in this window."))
+    win.start or "", win["end"] or "", mdTable({ "Type", "Item", "Description", "Owner", "Completed" }, wkRows, "Nothing completed in this window."))
 
   -- Active & overdue tasks
   local overdueIds = {}
@@ -266,9 +276,10 @@ function zoho.renderSnapshotMarkdown(snap)
   local taskRows = {}
   for _, t in ipairs(snap.activeTasks or {}) do
     local due = (t.dueDate ~= "" and t.dueDate or "—") .. (overdueIds[t.id] and " ⚠️" or "")
-    taskRows[#taskRows + 1] = { t.name, t.status, t.priority, t.assignee, due, tostring(t.percentComplete or 0) .. "%" }
+    local desc = (t.description and t.description ~= "") and t.description or "—"
+    taskRows[#taskRows + 1] = { t.name, desc, t.status, t.priority, t.assignee, due, tostring(t.percentComplete or 0) .. "%" }
   end
-  out[#out + 1] = "\n### Active Tasks\n" .. mdTable({ "Task", "Status", "Priority", "Assignee", "Due", "%" }, taskRows, "No open tasks.")
+  out[#out + 1] = "\n### Active Tasks\n" .. mdTable({ "Task", "Description", "Status", "Priority", "Assignee", "Due", "%" }, taskRows, "No open tasks.")
 
   -- Open issues
   local issueRows = {}

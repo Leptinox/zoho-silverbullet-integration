@@ -447,4 +447,73 @@ test("syncs cleanly when decoded JSON objects throw on # (Space Lua JS objects)"
   assert(w.html:find("Agent 365 Assessment", 1, true))
 end)
 
+-- 10. Task descriptions: HTML stripping, Markdown snapshot rendering, dashboard stopper snippets, and Copilot payload
+test("syncs and displays sanitized task descriptions in snapshot, dashboard, and Copilot payload", function()
+  store[zoho.KEYS.creds] = zoho.jsonEncode({ dataCenter = "com", clientId = "c", clientSecret = "s", refreshToken = "r", defaultPortalId = "999" })
+  store[zoho.KEYS.token] = zoho.jsonEncode({ accessToken = "live-tok", expiresAt = 9999999999, dc = "com", fingerprint = "c|com|1" })
+
+  currentPage = "Customers/DescTest"
+  pages[currentPage] = "---\ncustomer: \"DescTest\"\nzoho_project_id: \"55\"\n---\n"
+
+  fetchQueue[#fetchQueue + 1] = function()
+    return { ok = true, status = 200, body = zoho.jsonEncode({ project = { id_string = "55", name = "Desc Rollout", status = { name = "Active" }, percent_complete = 50 } }) }
+  end
+  fetchQueue[#fetchQueue + 1] = function()
+    return { ok = true, status = 200, body = zoho.jsonEncode({ milestones = {} }) }
+  end
+  fetchQueue[#fetchQueue + 1] = function()
+    return { ok = true, status = 200, body = zoho.jsonEncode({
+      tasks = {
+        {
+          id = "101",
+          name = "Configure Firewall",
+          description = "<p>Open <b>port 443</b> &amp; verify &lt;TLS&gt; | proxy.</p><ul><li>Staging</li><li>Prod</li></ul>",
+          status = { name = "Open", is_closed_type = false },
+          end_date = "2026-12-10",
+        },
+        {
+          id = "102",
+          name = "Ship Docs",
+          description = "Published&nbsp;runbook&#39;s v1",
+          status = { name = "Closed", is_closed_type = true },
+          completed_time = "2026-12-15T10:00:00Z",
+        },
+        {
+          id = "103",
+          name = "No Desc Task",
+          status = { name = "Open", is_closed_type = false },
+          end_date = "2026-12-25",
+        },
+      },
+    }) }
+  end
+  fetchQueue[#fetchQueue + 1] = function()
+    return { ok = true, status = 200, body = zoho.jsonEncode({ bugs = {} }) }
+  end
+
+  local snap = assert(zoho.syncCurrentPage({ nowDay = zoho.parseDate("2026-12-15"), now = 1797357600 }))
+  local active1 = snap.activeTasks[1]
+  assert(active1.description == "Open port 443 & verify <TLS> | proxy.\n- Staging\n- Prod", "Unexpected cleaned desc: " .. tostring(active1.description))
+  assert(snap.completedThisWeek.tasks[1].description == "Published runbook's v1")
+  assert(snap.activeTasks[2].description == "")
+
+  -- Markdown tables contain Description column with escaped pipe and — fallback
+  local md = pages[currentPage]
+  assert(md:find("| Task | Description | Status |", 1, true), "Expected Description column in Active Tasks")
+  assert(md:find("| Type | Item | Description | Owner | Completed |", 1, true), "Expected Description column in Completed This Week")
+  assert(md:find("Open port 443 & verify <TLS> \\| proxy. - Staging - Prod", 1, true), "Expected sanitized & pipe-escaped description in Markdown")
+  assert(md:find("Published runbook's v1", 1, true), "Expected completed task description in Markdown")
+  assert(md:find("| No Desc Task | — |", 1, true), "Expected em-dash fallback for blank description")
+
+  -- Dashboard HTML shows escaped stopper description snippet
+  local w = zoho.dashboard()
+  assert(w.html:find("zoho-stopper-desc", 1, true), "Expected stopper description snippet in dashboard")
+  assert(w.html:find("Open port 443 &amp; verify &lt;TLS&gt;", 1, true), "Expected HTML-escaped description in dashboard")
+
+  -- Copilot payload includes description on tasks
+  local payload = zoho.buildCopilotPayload(snap, { now = 1797357600 })
+  assert(payload.completedThisWeek.tasks[1].description == "Published runbook's v1")
+  assert(payload.stoppers.overdueTasks[1].description == "Open port 443 & verify <TLS> | proxy.\n- Staging\n- Prod")
+end)
+
 print(string.format("\nAll %d Lua test suites passed.", passed))
