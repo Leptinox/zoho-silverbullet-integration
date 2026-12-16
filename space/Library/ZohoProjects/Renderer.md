@@ -572,7 +572,7 @@ function zoho.renderSnapshotMarkdown(snap)
     "### Project Overview",
     string.format("- **Project:** %s (`%s`)", p.name or "", p.id or ""),
     string.format("- **Owner:** %s | **Dates:** %s → %s | **Last Sync:** %s",
-      p.owner ~= "" and p.owner or "Unassigned", shortDate(p.startDate),
+      not zoho.isBlank(p.owner) and p.owner or "Unassigned", shortDate(p.startDate),
       shortDate(p.endDate), snap.lastSync or ""),
   }
 
@@ -584,7 +584,7 @@ function zoho.renderSnapshotMarkdown(snap)
         chipExpr(label, tone),
         ms.name,
         shortDate(ms.dueDate),
-        ms.owner ~= "" and ms.owner or "—",
+        not zoho.isBlank(ms.owner) and ms.owner or "—",
         progressExpr(ms.percentComplete or 0),
       }
     end
@@ -601,7 +601,7 @@ function zoho.renderSnapshotMarkdown(snap)
       chipExpr("Milestone", "accent"),
       ms.name,
       "—",
-      ms.owner ~= "" and ms.owner or "—",
+      not zoho.isBlank(ms.owner) and ms.owner or "—",
       shortDate(ms.completedAt),
     }
   end
@@ -611,7 +611,7 @@ function zoho.renderSnapshotMarkdown(snap)
       chipExpr("Task", "success"),
       t.name,
       desc,
-      t.assignee ~= "" and t.assignee or "—",
+      not zoho.isBlank(t.assignee) and t.assignee or "—",
       shortDate(t.completedAt),
     }
   end
@@ -631,7 +631,7 @@ function zoho.renderSnapshotMarkdown(snap)
       desc,
       chipExpr(t.status, zoho.statusTone(t.status)),
       chipExpr(t.priority, zoho.priorityTone(t.priority)),
-      t.assignee ~= "" and t.assignee or "—",
+      not zoho.isBlank(t.assignee) and t.assignee or "—",
       dueCell,
       progressExpr(t.percentComplete or 0),
     }
@@ -645,7 +645,7 @@ function zoho.renderSnapshotMarkdown(snap)
       b.title,
       chipExpr(b.severity, zoho.severityTone(b.severity)),
       chipExpr(b.status, zoho.statusTone(b.status)),
-      b.assignee ~= "" and b.assignee or "—",
+      not zoho.isBlank(b.assignee) and b.assignee or "—",
       shortDate(b.dueDate),
     }
   end

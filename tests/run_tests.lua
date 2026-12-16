@@ -763,4 +763,168 @@ test("builds #zp/projects/<id> web URLs, ignores API link.self.url, and caches r
   assert(snap4.project.url == "https://projects.zoho.in/portal/60065064693#zp/projects/358690000001022098")
 end)
 
+-- 14. Zoho v3 task owners (owners_and_work, first_name/last_name, ID lookup) and milestone owner/progress
+test("extracts Zoho v3 task owners, milestone owners, and milestone progress (including task rollup)", function()
+  local jsObjMt = {
+    __len = function() error("attempt to get length of a table value") end,
+    __metatable = "js-object",
+  }
+  local jsArrMt = { __metatable = "js-array" }
+  local function wrapJsValues(v)
+    if type(v) ~= "table" then return v end
+    local isArr = #v > 0
+    for k, child in pairs(v) do v[k] = wrapJsValues(child) end
+    setmetatable(v, isArr and jsArrMt or jsObjMt)
+    return v
+  end
+  local origParse = js.window.JSON.parse
+  js.window.JSON.parse = function(s) return wrapJsValues(origParse(s)) end
+  js.window.Array = { isArray = function(v) return type(v) == "table" and getmetatable(v) == "js-array" end }
+
+  store[zoho.KEYS.creds] = zoho.jsonEncode({
+    dataCenter = "com", clientId = "c", clientSecret = "s", refreshToken = "r", defaultPortalId = "999",
+  })
+  store[zoho.KEYS.token] = zoho.jsonEncode({
+    accessToken = "live-tok", expiresAt = 9999999999, dc = "com", fingerprint = "c|com|1",
+  })
+  currentPage = "Customers/OwnerProgress"
+  pages[currentPage] = '---\ncustomer: "OwnerProgress"\nzoho_project_id: "500"\nzoho_portal_id: "999"\nzoho_portal_name: "acme"\n---\n'
+
+  -- Project
+  fetchQueue[#fetchQueue + 1] = function()
+    return { ok = true, status = 200, body = zoho.jsonEncode({
+      project = {
+        id_string = "500",
+        name = "V3 Rollout",
+        status = { name = "Active" },
+        completion_percentage = "65%",
+        owner = { zpuid = "4000000001001", first_name = "Ana", last_name = "Gomez" },
+      },
+    }) }
+  end
+  -- Milestones:
+  -- M1: owner has only first_name/last_name; completion_percentage = 40
+  -- M2: owner is zpuid-only (resolved via /users); NO percentage -> rolled up from tasks via task.milestone.id
+  -- M3: owner is numeric ID string (resolved via /users); NO percentage -> rolled up via /tasklists
+  -- M4: owner_name fallback when owner is numeric ID; task_count = { closed = 3, open = 1 } -> 75%
+  fetchQueue[#fetchQueue + 1] = function()
+    return { ok = true, status = 200, body = zoho.jsonEncode({
+      milestones = {
+        { id = "M1", name = "Discovery", status = { name = "Open" }, end_date = "2026-12-25",
+          owner = { zpuid = "4000000001001", first_name = "Ana", last_name = "Gomez" }, completion_percentage = 40 },
+        { id = "M2", name = "Build", status = { name = "Open" }, end_date = "2026-12-28",
+          owner = { zpuid = "4000000002002" } },
+        { id = "M3", name = "Deploy", status = { name = "Open" }, end_date = "2026-12-30",
+          owner_zpuid = "4000000003003" },
+        { id = "M4", name = "Handover", status = { name = "Open" }, end_date = "2027-01-05",
+          owner = "4000000009999", owner_name = "Diego Ruiz", task_count = { closed = 3, open = 1 } },
+      },
+      page_info = { has_next_page = false },
+    }) }
+  end
+  -- Tasks:
+  -- T1: v3 owners_and_work with multiple owners (full_name + first_name/last_name), milestone.id = M2, 50%
+  -- T2: completed task in M2 -> with T1 (50%) and T2 (100%), M2 progress = 75%
+  -- T3: v3 single assignee object, linked only by tasklist.id = TL3 -> M3 progress = 50%
+  -- T4: v3 owners_and_work with zpuid-only owner (resolved via /users), linked only by tasklist.id = TL3, completed (100%) -> with T3 (0%) and T4 (100%), M3 = 50%
+  fetchQueue[#fetchQueue + 1] = function()
+    return { ok = true, status = 200, body = zoho.jsonEncode({
+      tasks = {
+        {
+          id = "T1", name = "API Integration", status = { name = "In Progress", is_closed_type = false },
+          completion_percentage = 50, end_date = "2026-12-22",
+          owners = {}, -- empty array must NOT block owners_and_work!
+          owners_and_work = {
+            work_type = "standard",
+            owners = {
+              { zpuid = "4000000001001", name = "Ana", full_name = "Ana Gomez" },
+              { zpuid = "4000000002002", first_name = "Luis", last_name = "Vega" },
+            },
+          },
+          milestone = { id = "M2", name = "Build" },
+        },
+        {
+          id = "T2", name = "DB Schema", status = { name = "Closed", is_closed_type = true },
+          completed_time = "2026-12-15T10:00:00Z",
+          assignee = { first_name = "Carla", last_name = "Soto" },
+          milestone = { id = "M2", name = "Build" },
+        },
+        {
+          id = "T3", name = "Smoke Tests", status = { name = "Open", is_closed_type = false },
+          end_date = "2026-12-29",
+          owners_and_work = { owners = { { zpuid = "4000000003003" } } },
+          tasklist = { id = "TL3", name = "Release Checklist" },
+        },
+        {
+          id = "T4", name = "Cut Release Tag", status = { name = "Closed", is_closed_type = true },
+          completed_time = "2026-12-14T10:00:00Z",
+          owner = { email = "ops@acme.com" },
+          tasklist = { id = "TL3", name = "Release Checklist" },
+        },
+      },
+      page_info = { has_next_page = false },
+    }) }
+  end
+  -- Bugs
+  fetchQueue[#fetchQueue + 1] = function()
+    return { ok = true, status = 200, body = zoho.jsonEncode({ bugs = {} }) }
+  end
+  -- Users (triggered because M2, M3, T3 have zpuid-only owners)
+  fetchQueue[#fetchQueue + 1] = function(u)
+    assert(u:find("/portal/999/projects/500/users", 1, true), "Expected /users fetch, got: " .. tostring(u))
+    return { ok = true, status = 200, body = zoho.jsonEncode({
+      users = {
+        { zpuid = "4000000002002", full_name = "Luis Vega" },
+        { zpuid = "4000000003003", first_name = "Elena", last_name = "Mora" },
+      },
+    }) }
+  end
+  -- Tasklists (triggered because M3 has 0% and T3/T4 only have tasklistId)
+  fetchQueue[#fetchQueue + 1] = function(u)
+    assert(u:find("/portal/999/projects/500/tasklists", 1, true), "Expected /tasklists fetch, got: " .. tostring(u))
+    return { ok = true, status = 200, body = zoho.jsonEncode({
+      tasklists = {
+        { id = "TL3", name = "Release Checklist", milestone = { id = "M3", name = "Deploy" } },
+      },
+    }) }
+  end
+
+  local ok, snap = pcall(function()
+    return zoho.syncCurrentPage({ nowDay = zoho.parseDate("2026-12-15"), now = 1797357600 })
+  end)
+  js.window.JSON.parse = origParse
+  js.window.Array = nil
+
+  assert(ok and type(snap) == "table", "syncCurrentPage failed: " .. tostring(snap))
+  assert(snap.project.owner == "Ana Gomez", "Unexpected project owner: " .. tostring(snap.project.owner))
+  assert(snap.project.percentComplete == 65, "Unexpected project percent: " .. tostring(snap.project.percentComplete))
+
+  local msById = {}
+  for _, m in ipairs(snap.milestones.upcoming) do msById[m.id] = m end
+  assert(msById.M1.owner == "Ana Gomez" and msById.M1.percentComplete == 40,
+    string.format("M1 mismatch: owner=%s pct=%s", tostring(msById.M1.owner), tostring(msById.M1.percentComplete)))
+  assert(msById.M2.owner == "Luis Vega" and msById.M2.percentComplete == 75,
+    string.format("M2 mismatch: owner=%s pct=%s", tostring(msById.M2.owner), tostring(msById.M2.percentComplete)))
+  assert(msById.M3.owner == "Elena Mora" and msById.M3.percentComplete == 50,
+    string.format("M3 mismatch: owner=%s pct=%s", tostring(msById.M3.owner), tostring(msById.M3.percentComplete)))
+  assert(msById.M4.owner == "Diego Ruiz" and msById.M4.percentComplete == 75,
+    string.format("M4 mismatch: owner=%s pct=%s", tostring(msById.M4.owner), tostring(msById.M4.percentComplete)))
+
+  local taskById = {}
+  for _, t in ipairs(snap.activeTasks) do taskById[t.id] = t end
+  for _, t in ipairs(snap.completedThisWeek.tasks) do taskById[t.id] = t end
+  assert(taskById.T1.assignee == "Ana Gomez, Luis Vega", "Unexpected T1 assignee: " .. tostring(taskById.T1.assignee))
+  assert(taskById.T1.percentComplete == 50, "Unexpected T1 pct: " .. tostring(taskById.T1.percentComplete))
+  assert(taskById.T2.assignee == "Carla Soto", "Unexpected T2 assignee: " .. tostring(taskById.T2.assignee))
+  assert(taskById.T3.assignee == "Elena Mora", "Unexpected T3 assignee: " .. tostring(taskById.T3.assignee))
+  assert(taskById.T4.assignee == "ops@acme.com", "Unexpected T4 assignee: " .. tostring(taskById.T4.assignee))
+
+  -- Verify rendered Markdown shows owners and non-zero milestone progress
+  local md = pages[currentPage]
+  assert(md:find("| Ana Gomez, Luis Vega |", 1, true), "Expected multi-owner task assignee in Markdown")
+  assert(md:find("| Elena Mora |", 1, true), "Expected resolved owner in Markdown")
+  assert(md:find("| Luis Vega | ${zoho.progress(75)} |", 1, true), "Expected rolled-up M2 milestone progress in Markdown")
+  assert(md:find("| Elena Mora | ${zoho.progress(50)} |", 1, true), "Expected tasklist-rolled-up M3 milestone progress in Markdown")
+end)
+
 print(string.format("\nAll %d Lua test suites passed.", passed))
