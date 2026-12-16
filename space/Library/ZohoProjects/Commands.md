@@ -94,8 +94,13 @@ function zoho.syncCurrentPage(opts)
     return nil, msg
   end
 
+  local fetchOpts = {}
+  for k, v in pairs(opts) do fetchOpts[k] = v end
+  local portalName = zoho.firstNonBlank(opts.portalName, fm.zoho_portal_name)
+  if portalName then fetchOpts.portalName = portalName end
+
   zoho.log("info", "Starting Zoho sync", { page = pageName, portalId = tostring(portalId), projectId = tostring(projectId) })
-  local bundle, err = zoho.fetchProjectBundle(projectId, portalId, opts)
+  local bundle, err = zoho.fetchProjectBundle(projectId, portalId, fetchOpts)
   if not bundle then zoho.notify("Zoho sync failed: " .. tostring(err), "error"); return nil, err end
 
   local snap = zoho.buildSnapshot(bundle, {

@@ -14,7 +14,7 @@
     "startDate": "2026-11-02",
     "endDate": "2027-01-30",
     "owner": "Dana Whitfield",
-    "url": "https://projects.zoho.com/portal/987654/project/12345600000012345/"
+    "url": "https://projects.zoho.com/portal/acmecorp#zp/projects/12345600000012345"
   },
   "completedThisWeek": {
     "tasks": [
@@ -28,7 +28,7 @@
         "completedAt": "2026-12-15T09:12:00Z",
         "assignee": "Maya Chen",
         "milestone": "Design Sign-off",
-        "url": "https://projects.zoho.com/portal/987654/project/12345600000012345/tasks/T-101"
+        "url": "https://projects.zoho.com/portal/acmecorp#zp/projects/12345600000012345/tasks/T-101"
       }
     ],
     "milestones": [
@@ -40,7 +40,7 @@
         "completedAt": "2026-12-15T09:30:00Z",
         "percentComplete": 100,
         "owner": "Maya Chen",
-        "url": "https://projects.zoho.com/portal/987654/project/12345600000012345/milestones/M-12"
+        "url": "https://projects.zoho.com/portal/acmecorp#zp/projects/12345600000012345/milestones/M-12"
       }
     ]
   },
@@ -56,7 +56,7 @@
         "completedAt": "",
         "assignee": "Dana Whitfield",
         "milestone": "Legal Review",
-        "url": "https://projects.zoho.com/portal/987654/project/12345600000012345/tasks/T-090"
+        "url": "https://projects.zoho.com/portal/acmecorp#zp/projects/12345600000012345/tasks/T-090"
       }
     ],
     "blockedTasks": [
@@ -70,7 +70,7 @@
         "completedAt": "",
         "assignee": "Priya Nair",
         "milestone": "Security Review",
-        "url": "https://projects.zoho.com/portal/987654/project/12345600000012345/tasks/T-089"
+        "url": "https://projects.zoho.com/portal/acmecorp#zp/projects/12345600000012345/tasks/T-089"
       }
     ],
     "criticalIssues": [],
@@ -84,7 +84,7 @@
       "status": "Open",
       "dueDate": "2026-12-19",
       "createdDate": "2026-12-11",
-      "url": "https://projects.zoho.com/portal/987654/project/12345600000012345/bugs/B-44"
+      "url": "https://projects.zoho.com/portal/acmecorp#zp/projects/12345600000012345/bugs/B-44"
     }
   ],
   "milestones": {
@@ -97,7 +97,7 @@
         "completedAt": "2026-12-15T09:30:00Z",
         "percentComplete": 100,
         "owner": "Maya Chen",
-        "url": "https://projects.zoho.com/portal/987654/project/12345600000012345/milestones/M-12"
+        "url": "https://projects.zoho.com/portal/acmecorp#zp/projects/12345600000012345/milestones/M-12"
       }
     ],
     "upcoming": [
@@ -109,7 +109,7 @@
         "completedAt": "",
         "percentComplete": 40,
         "owner": "Ibrahim Yusuf",
-        "url": "https://projects.zoho.com/portal/987654/project/12345600000012345/milestones/M-13"
+        "url": "https://projects.zoho.com/portal/acmecorp#zp/projects/12345600000012345/milestones/M-13"
       }
     ],
     "delayed": [
@@ -121,7 +121,7 @@
         "completedAt": "",
         "percentComplete": 25,
         "owner": "Priya Nair",
-        "url": "https://projects.zoho.com/portal/987654/project/12345600000012345/milestones/M-11"
+        "url": "https://projects.zoho.com/portal/acmecorp#zp/projects/12345600000012345/milestones/M-11"
       }
     ]
   },

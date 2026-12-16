@@ -279,6 +279,10 @@ test("paginated Zoho v3 sync, idempotent patching, and HTML escaping", function(
   fetchQueue[#fetchQueue + 1] = function()
     return { ok = true, status = 200, body = zoho.jsonEncode({ bugs = {} }) }
   end
+  fetchQueue[#fetchQueue + 1] = function(u)
+    assert(u:find("/api/v3/portals", 1, true))
+    return { ok = true, status = 200, body = zoho.jsonEncode({ portals = { { id = "999", portal_name = "acmecorp" } } }) }
+  end
 
   local snap = assert(zoho.syncCurrentPage({ nowDay = zoho.parseDate("2026-12-15"), now = 1797357600 }))
   assert(snap.metrics.tasksTotal == 2 and snap.metrics.tasksCompleted == 1)
@@ -439,6 +443,11 @@ test("syncs cleanly when decoded JSON objects throw on # (Space Lua JS objects)"
   fetchQueue[#fetchQueue + 1] = function()
     return { ok = true, status = 200, body = zoho.jsonEncode({ bugs = {} }) }
   end
+  fetchQueue[#fetchQueue + 1] = function()
+    return { ok = true, status = 200, body = zoho.jsonEncode({
+      portals = { { id = "60065064693", portal_url = "https://projects.zoho.in/portal/synergyadvisorsbiz", name = "Synergy Advisors" } },
+    }) }
+  end
 
   local ok, snap = pcall(function()
     return zoho.syncCurrentPage({ nowDay = zoho.parseDate("2026-12-15"), now = 1797357600 })
@@ -447,8 +456,11 @@ test("syncs cleanly when decoded JSON objects throw on # (Space Lua JS objects)"
   js.window.Array = nil
   assert(ok and type(snap) == "table", "Expected syncCurrentPage to succeed on JS objects, got: " .. tostring(snap))
   assert(snap.metrics.milestonesTotal == 1 and snap.project.owner == "Juan")
+  assert(snap.project.url == "https://projects.zoho.in/portal/synergyadvisorsbiz#zp/projects/358690000001022098",
+    "Unexpected project url: " .. tostring(snap.project.url))
   local w = zoho.dashboard()
   assert(w.html:find("Agent 365 Assessment", 1, true))
+  assert(w.html:find('href="https://projects.zoho.in/portal/synergyadvisorsbiz#zp/projects/358690000001022098"', 1, true))
 end)
 
 -- 10. Task descriptions: HTML stripping, Markdown snapshot rendering, dashboard stopper snippets, and Copilot payload
@@ -493,6 +505,9 @@ test("syncs and displays sanitized task descriptions in snapshot, dashboard, and
   end
   fetchQueue[#fetchQueue + 1] = function()
     return { ok = true, status = 200, body = zoho.jsonEncode({ bugs = {} }) }
+  end
+  fetchQueue[#fetchQueue + 1] = function()
+    return { ok = true, status = 200, body = zoho.jsonEncode({ portals = { { id = "999", portal_name = "desctest" } } }) }
   end
 
   local snap = assert(zoho.syncCurrentPage({ nowDay = zoho.parseDate("2026-12-15"), now = 1797357600 }))
@@ -663,11 +678,89 @@ test("updates frontmatter status on sync, removes link button, and reports missi
   fetchQueue[#fetchQueue + 1] = function() return { ok = true, status = 200, body = zoho.jsonEncode({ milestones = {} }) } end
   fetchQueue[#fetchQueue + 1] = function() return { ok = true, status = 200, body = zoho.jsonEncode({ tasks = {} }) } end
   fetchQueue[#fetchQueue + 1] = function() return { ok = true, status = 200, body = zoho.jsonEncode({ bugs = {} }) } end
+  fetchQueue[#fetchQueue + 1] = function() return { ok = true, status = 200, body = zoho.jsonEncode({ portals = { { id = "999", portal_name = "gamma" } } }) } end
 
   local snap = assert(zoho.syncCurrentPage({ nowDay = zoho.parseDate("2026-12-15"), now = 1797357600 }))
   assert(snap.project.status == "On Hold")
   assert(pages[currentPage]:find('status: "On Hold"', 1, true), "Expected existing status frontmatter to be updated to On Hold")
   assert(not pages[currentPage]:find('status: "Active"', 1, true), "Old status value should be replaced")
+end)
+
+-- 13. Open in Zoho Projects URL format, portal slug resolution, caching, and API-URL filtering
+test("builds #zp/projects/<id> web URLs, ignores API link.self.url, and caches resolved portal slug", function()
+  store[zoho.KEYS.creds] = zoho.jsonEncode({
+    dataCenter = "in", clientId = "c", clientSecret = "s", refreshToken = "r", defaultPortalId = "60065064693",
+  })
+  store[zoho.KEYS.token] = zoho.jsonEncode({
+    accessToken = "live-tok", expiresAt = 9999999999, dc = "in", fingerprint = "c|in|1",
+  })
+  currentPage = "Customers/Synergy"
+  pages[currentPage] = '---\ncustomer: "Synergy"\nzoho_project_id: "358690000001022098"\nzoho_portal_id: "60065064693"\n---\n'
+
+  -- First sync: API returns link.self.url pointing to projectsapi (must be ignored), and /portals resolves slug
+  fetchQueue[#fetchQueue + 1] = function()
+    return { ok = true, status = 200, body = zoho.jsonEncode({
+      project = {
+        id_string = "358690000001022098",
+        name = "Synergy Rollout",
+        status = { name = "Active" },
+        link = { self = { url = "https://projectsapi.zoho.in/api/v3/portal/60065064693/projects/358690000001022098" } },
+      },
+    }) }
+  end
+  fetchQueue[#fetchQueue + 1] = function() return { ok = true, status = 200, body = zoho.jsonEncode({ milestones = { { id = "M1", name = "Kickoff", status = "Open" } } }) } end
+  fetchQueue[#fetchQueue + 1] = function() return { ok = true, status = 200, body = zoho.jsonEncode({ tasks = { { id = "T1", name = "Setup", status = "Open" } } }) } end
+  fetchQueue[#fetchQueue + 1] = function() return { ok = true, status = 200, body = zoho.jsonEncode({ bugs = { { id = "B1", title = "Glitch", status = "Open" } } }) } end
+  fetchQueue[#fetchQueue + 1] = function(u)
+    assert(u == "https://projectsapi.zoho.in/api/v3/portals")
+    return { ok = true, status = 200, body = zoho.jsonEncode({
+      portals = { { id = "60065064693", name = "Synergy Advisors", portal_name = "synergyadvisorsbiz" } },
+    }) }
+  end
+
+  local snap1 = assert(zoho.syncCurrentPage({ nowDay = zoho.parseDate("2026-12-15"), now = 1797357600 }))
+  assert(snap1.project.url == "https://projects.zoho.in/portal/synergyadvisorsbiz#zp/projects/358690000001022098",
+    "Unexpected project URL: " .. tostring(snap1.project.url))
+  assert(snap1.milestones.upcoming[1].url == "https://projects.zoho.in/portal/synergyadvisorsbiz#zp/projects/358690000001022098/milestones/M1")
+  assert(snap1.activeTasks[1].url == "https://projects.zoho.in/portal/synergyadvisorsbiz#zp/projects/358690000001022098/tasks/T1")
+  assert(snap1.openIssues[1].url == "https://projects.zoho.in/portal/synergyadvisorsbiz#zp/projects/358690000001022098/bugs/B1")
+
+  local w = zoho.dashboard()
+  assert(w.html:find('<a href="https://projects.zoho.in/portal/synergyadvisorsbiz#zp/projects/358690000001022098" target="_blank" rel="noopener">Open in Zoho Projects ↗</a>', 1, true))
+
+  -- Second sync uses cached portal slug (no /portals fetch!)
+  fetchQueue[#fetchQueue + 1] = function() return { ok = true, status = 200, body = zoho.jsonEncode({ project = { id_string = "358690000001022098", name = "Synergy Rollout", status = { name = "Active" } } }) } end
+  fetchQueue[#fetchQueue + 1] = function() return { ok = true, status = 200, body = zoho.jsonEncode({ milestones = {} }) } end
+  fetchQueue[#fetchQueue + 1] = function() return { ok = true, status = 200, body = zoho.jsonEncode({ tasks = {} }) } end
+  fetchQueue[#fetchQueue + 1] = function() return { ok = true, status = 200, body = zoho.jsonEncode({ bugs = {} }) } end
+
+  local snap2 = assert(zoho.syncCurrentPage({ nowDay = zoho.parseDate("2026-12-15"), now = 1797357600 }))
+  assert(snap2.project.url == "https://projects.zoho.in/portal/synergyadvisorsbiz#zp/projects/358690000001022098")
+  assert(#fetchQueue == 0)
+
+  -- clearAllCache clears cached portal slugs, and zoho_portal_name frontmatter overrides without /portals call
+  zoho.clearAllCache()
+  assert(store[zoho.KEYS.portalSlugs] == nil)
+  store[zoho.KEYS.token] = zoho.jsonEncode({ accessToken = "live-tok", expiresAt = 9999999999, dc = "in", fingerprint = "c|in|1" })
+  pages[currentPage] = '---\ncustomer: "Synergy"\nzoho_project_id: "358690000001022098"\nzoho_portal_id: "60065064693"\nzoho_portal_name: "customslug"\n---\n'
+  fetchQueue[#fetchQueue + 1] = function() return { ok = true, status = 200, body = zoho.jsonEncode({ project = { id_string = "358690000001022098", name = "Synergy Rollout", status = { name = "Active" } } }) } end
+  fetchQueue[#fetchQueue + 1] = function() return { ok = true, status = 200, body = zoho.jsonEncode({ milestones = {} }) } end
+  fetchQueue[#fetchQueue + 1] = function() return { ok = true, status = 200, body = zoho.jsonEncode({ tasks = {} }) } end
+  fetchQueue[#fetchQueue + 1] = function() return { ok = true, status = 200, body = zoho.jsonEncode({ bugs = {} }) } end
+
+  local snap3 = assert(zoho.syncCurrentPage({ nowDay = zoho.parseDate("2026-12-15"), now = 1797357600 }))
+  assert(snap3.project.url == "https://projects.zoho.in/portal/customslug#zp/projects/358690000001022098")
+
+  -- Fallback to portalId if /portals fails (e.g. 403 missing scope)
+  pages[currentPage] = '---\ncustomer: "Synergy"\nzoho_project_id: "358690000001022098"\nzoho_portal_id: "60065064693"\n---\n'
+  fetchQueue[#fetchQueue + 1] = function() return { ok = true, status = 200, body = zoho.jsonEncode({ project = { id_string = "358690000001022098", name = "Synergy Rollout", status = { name = "Active" } } }) } end
+  fetchQueue[#fetchQueue + 1] = function() return { ok = true, status = 200, body = zoho.jsonEncode({ milestones = {} }) } end
+  fetchQueue[#fetchQueue + 1] = function() return { ok = true, status = 200, body = zoho.jsonEncode({ tasks = {} }) } end
+  fetchQueue[#fetchQueue + 1] = function() return { ok = true, status = 200, body = zoho.jsonEncode({ bugs = {} }) } end
+  fetchQueue[#fetchQueue + 1] = function() return { ok = false, status = 403, body = zoho.jsonEncode({ message = "Insufficient scope" }) } end
+
+  local snap4 = assert(zoho.syncCurrentPage({ nowDay = zoho.parseDate("2026-12-15"), now = 1797357600 }))
+  assert(snap4.project.url == "https://projects.zoho.in/portal/60065064693#zp/projects/358690000001022098")
 end)
 
 print(string.format("\nAll %d Lua test suites passed.", passed))

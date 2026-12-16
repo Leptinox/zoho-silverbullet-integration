@@ -12,11 +12,46 @@ local function apiBase(dc)
   return "https://projectsapi.zoho." .. (zoho.normalizeDc(dc) or "com") .. "/api/v3"
 end
 
-local function webUrl(dc, portalId, projectId, suffix)
-  return string.format(
-    "https://projects.zoho.%s/portal/%s/project/%s/%s",
-    zoho.normalizeDc(dc) or "com", tostring(portalId), tostring(projectId), suffix or ""
+local function isApiUrl(u)
+  if type(u) ~= "string" then return false end
+  local l = u:lower()
+  return l:find("projectsapi%.zoho%.") ~= nil
+    or l:find("/api/v%d+/") ~= nil
+    or l:find("/restapi/", 1, true) ~= nil
+end
+
+local function pickWebUrl(...)
+  for i = 1, select("#", ...) do
+    local v = select(i, ...)
+    if type(v) == "string" then
+      local u = zoho.trim(v)
+      if u:match("^https?://") and not isApiUrl(u) then return u end
+    end
+  end
+  return nil
+end
+
+local function extractPortalSlug(v)
+  local s = zoho.trim(v)
+  if s == "" then return nil end
+  if s:match("^https?://") then
+    if isApiUrl(s) then return nil end
+    local fromUrl = s:match("/portal/([^/#?]+)")
+    return (fromUrl and not zoho.isBlank(fromUrl)) and fromUrl or nil
+  end
+  if not s:find("[%s/:#?]") then return s end
+  return nil
+end
+
+local function webUrl(dc, portalSlug, projectId, suffix)
+  local base = string.format(
+    "https://projects.zoho.%s/portal/%s#zp/projects/%s",
+    zoho.normalizeDc(dc) or "com", zoho.urlEncode(portalSlug), zoho.urlEncode(projectId)
   )
+  if not zoho.isBlank(suffix) then
+    return base .. "/" .. tostring(suffix):gsub("^/+", "")
+  end
+  return base
 end
 
 function zoho.apiGet(path, params, opts)
@@ -139,10 +174,11 @@ local function statusInfo(raw)
   return name, closed
 end
 
-local function normProject(raw, dc, portalId, projectId)
+local function normProject(raw, dc, portalId, projectId, portalSlug)
   local p = (type(raw.project) == "table" and raw.project)
     or (type(raw.projects) == "table" and raw.projects[1]) or raw
   local status = statusInfo(p)
+  local slug = zoho.firstNonBlank(portalSlug, portalId)
   return {
     id = tostring(p.id_string or p.id or projectId),
     portalId = tostring(portalId),
@@ -152,15 +188,20 @@ local function normProject(raw, dc, portalId, projectId)
     startDate = zoho.trim(p.start_date),
     endDate = zoho.trim(p.end_date),
     owner = owners(p.owner or p.owner_name),
-    url = zoho.firstNonBlank(p.link and p.link.self and p.link.self.url, p.web_url, webUrl(dc, portalId, projectId, "")),
+    url = pickWebUrl(
+      p.web_url,
+      type(p.link) == "table" and type(p.link.web) == "table" and p.link.web.url or nil,
+      webUrl(dc, slug, projectId, "")
+    ),
   }
 end
 
-local function normMilestone(raw, dc, portalId, projectId)
+local function normMilestone(raw, dc, portalId, projectId, portalSlug)
   local id = tostring(raw.id_string or raw.id or "")
   local status, closed = statusInfo(raw)
   local flag = zoho.trim(raw.flag):lower()
   if flag == "completed" then closed = true end
+  local slug = zoho.firstNonBlank(portalSlug, portalId)
   return {
     id = id,
     name = zoho.firstNonBlank(raw.name, "Milestone " .. id),
@@ -170,7 +211,7 @@ local function normMilestone(raw, dc, portalId, projectId)
     completedAt = zoho.trim(raw.completed_on or raw.completed_time or (closed and raw.last_updated_time or "")),
     percentComplete = math.floor(tonumber(raw.percent_complete) or (closed and 100 or 0)),
     owner = owners(raw.owner or raw.owner_name),
-    url = zoho.firstNonBlank(raw.web_url, webUrl(dc, portalId, projectId, "milestones/" .. id)),
+    url = pickWebUrl(raw.web_url, webUrl(dc, slug, projectId, "milestones/" .. id)),
   }
 end
 
@@ -208,11 +249,12 @@ function zoho.cleanDescription(v)
   return table.concat(lines, "\n")
 end
 
-local function normTask(raw, dc, portalId, projectId)
+local function normTask(raw, dc, portalId, projectId, portalSlug)
   local id = tostring(raw.id_string or raw.id or "")
   local status, closed = statusInfo(raw)
   local pct = math.floor(tonumber(raw.percent_complete) or (closed and 100 or 0))
   local rawDesc = raw.description or raw.desc or (type(raw.details) == "table" and raw.details.description) or ""
+  local slug = zoho.firstNonBlank(portalSlug, portalId)
   return {
     id = id,
     name = zoho.firstNonBlank(raw.name, "Task " .. id),
@@ -225,13 +267,14 @@ local function normTask(raw, dc, portalId, projectId)
     percentComplete = pct,
     assignee = owners(raw.details and raw.details.owners or raw.owners or raw.person_responsible),
     milestone = label(raw.milestone or raw.tasklist),
-    url = zoho.firstNonBlank(raw.web_url, webUrl(dc, portalId, projectId, "tasks/" .. id)),
+    url = pickWebUrl(raw.web_url, webUrl(dc, slug, projectId, "tasks/" .. id)),
   }
 end
 
-local function normIssue(raw, dc, portalId, projectId)
+local function normIssue(raw, dc, portalId, projectId, portalSlug)
   local id = tostring(raw.id_string or raw.id or "")
   local status, closed = statusInfo(raw)
+  local slug = zoho.firstNonBlank(portalSlug, portalId)
   return {
     id = id,
     title = zoho.firstNonBlank(raw.title, raw.name, "Issue " .. id),
@@ -241,8 +284,86 @@ local function normIssue(raw, dc, portalId, projectId)
     dueDate = zoho.trim(raw.due_date or raw.end_date),
     createdDate = zoho.trim(raw.created_time or raw.created_date),
     assignee = owners(raw.assignee or raw.assignee_name),
-    url = zoho.firstNonBlank(raw.web_url, webUrl(dc, portalId, projectId, "bugs/" .. id)),
+    url = pickWebUrl(raw.web_url, webUrl(dc, slug, projectId, "bugs/" .. id)),
   }
+end
+
+local function firstPortalSlug(...)
+  for i = 1, select("#", ...) do
+    local slug = extractPortalSlug(select(i, ...))
+    if slug then return slug end
+  end
+  return nil
+end
+
+local function slugFromPortalObj(item)
+  if type(item) ~= "table" then return nil end
+  local linkWeb = type(item.link) == "table"
+    and ((type(item.link.web) == "table" and item.link.web.url) or (type(item.link.portal) == "table" and item.link.portal.url))
+    or (type(item.link) == "string" and item.link or nil)
+  return firstPortalSlug(item.portal_url, linkWeb, item.web_url, item.portal_name, item.name)
+end
+
+local function slugFromProjectObj(raw)
+  if type(raw) ~= "table" then return nil end
+  local p = (type(raw.project) == "table" and raw.project)
+    or (type(raw.projects) == "table" and raw.projects[1]) or raw
+  if type(p) ~= "table" then return nil end
+  local linkWeb = type(p.link) == "table" and type(p.link.web) == "table" and p.link.web.url or nil
+  return firstPortalSlug(p.portal_url, p.web_url, linkWeb, p.portal_name)
+end
+
+function zoho.resolvePortalSlug(portalId, opts, rawProj)
+  opts = opts or {}
+  local pid = tostring(portalId or "")
+  if pid == "" then return "" end
+
+  local explicit = extractPortalSlug(opts.portalName)
+  if explicit then return explicit end
+
+  local settings = zoho.getSettings()
+  if not zoho.isBlank(settings.defaultPortalName)
+    and (zoho.isBlank(settings.defaultPortalId) or pid == tostring(settings.defaultPortalId)) then
+    local cfgSlug = extractPortalSlug(settings.defaultPortalName)
+    if cfgSlug then return cfgSlug end
+  end
+
+  local fromProj = slugFromProjectObj(rawProj)
+  if fromProj then return fromProj end
+
+  local rawCache = zoho.jsonDecode(zoho.storeGet(zoho.KEYS.portalSlugs))
+  local cache = {}
+  if type(rawCache) == "table" then
+    for k, v in pairs(rawCache) do
+      if type(v) == "string" and not zoho.isBlank(v) then cache[tostring(k)] = v end
+    end
+  end
+  if cache[pid] then return cache[pid] end
+
+  if opts.resolvePortal ~= false then
+    local body, err = zoho.apiGet("/portals", nil, opts)
+    if body then
+      local portals = extractList(body, { "portals" })
+      local updated = false
+      for _, item in ipairs(portals) do
+        if type(item) == "table" then
+          local id = tostring(item.id_string or item.id or "")
+          local slug = slugFromPortalObj(item)
+          if id ~= "" and slug then
+            cache[id] = slug
+            updated = true
+          end
+        end
+      end
+      if updated then
+        zoho.storeSet(zoho.KEYS.portalSlugs, zoho.jsonEncode(cache))
+      end
+    elseif err then
+      zoho.log("warn", "Could not resolve portal slug; falling back to portalId", { portalId = pid, err = err })
+    end
+  end
+
+  return cache[pid] or pid
 end
 
 function zoho.fetchProjectBundle(projectId, portalId, opts)
@@ -268,13 +389,15 @@ function zoho.fetchProjectBundle(projectId, portalId, opts)
     warnings[#warnings + 1] = warnMsg
   end
 
+  local portalSlug = zoho.resolvePortalSlug(portalId, opts, rawProj)
+
   local milestones, tasks, issues = zoho.array(), zoho.array(), zoho.array()
-  for _, m in ipairs(rawMs) do milestones[#milestones + 1] = normMilestone(m, dc, portalId, projectId) end
-  for _, t in ipairs(rawTasks) do tasks[#tasks + 1] = normTask(t, dc, portalId, projectId) end
-  for _, b in ipairs(rawIssues) do issues[#issues + 1] = normIssue(b, dc, portalId, projectId) end
+  for _, m in ipairs(rawMs) do milestones[#milestones + 1] = normMilestone(m, dc, portalId, projectId, portalSlug) end
+  for _, t in ipairs(rawTasks) do tasks[#tasks + 1] = normTask(t, dc, portalId, projectId, portalSlug) end
+  for _, b in ipairs(rawIssues) do issues[#issues + 1] = normIssue(b, dc, portalId, projectId, portalSlug) end
 
   return {
-    project = normProject(rawProj, dc, portalId, projectId),
+    project = normProject(rawProj, dc, portalId, projectId, portalSlug),
     milestones = milestones,
     tasks = tasks,
     issues = issues,

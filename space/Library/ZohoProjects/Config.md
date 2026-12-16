@@ -14,6 +14,7 @@ zoho.KEYS = {
   creds = "zoho.credentials",
   token = "zoho.token",
   refreshLog = "zoho.token.refreshes",
+  portalSlugs = "zoho.portal.slugs",
   snapshotPrefix = "zoho.snapshot.",
   snapshotIndex = "zoho.snapshot.index",
 }
@@ -21,6 +22,7 @@ zoho.KEYS = {
 zoho.defaults = {
   dataCenter = "com",
   defaultPortalId = "",
+  defaultPortalName = "",
   windowMode = "iso", -- "iso" (Mon-Sun) or "rolling7"
   perPage = 100,
   maxPages = 25,
@@ -372,6 +374,7 @@ function zoho.clearAllCache()
   end
   zoho.storeDel(zoho.KEYS.snapshotIndex)
   zoho.storeDel(zoho.KEYS.token)
+  zoho.storeDel(zoho.KEYS.portalSlugs)
 end
 
 local CONFIG_FIELDS = {
