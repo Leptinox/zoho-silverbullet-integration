@@ -3,6 +3,7 @@ tags:
   - customer-project
   - zoho-project
 customer: "Customer Name"
+status: ""
 zoho_project_id: ""
 zoho_portal_id: ""
 zoho_last_sync: ""
@@ -10,7 +11,7 @@ zoho_last_sync: ""
 
 # Customer Name — Project Overview
 
-${zoho.syncButton()} ${zoho.copilotButton()} ${zoho.linkButton()}
+${zoho.syncButton()} ${zoho.copilotButton()}
 
 ${zoho.dashboard()}
 

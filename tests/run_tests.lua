@@ -156,13 +156,15 @@ local function test(name, fn)
 end
 
 -- 1. Commands registered
-test("registers all 7 SilverBullet v3 commands", function()
+test("registers all 6 SilverBullet v3 commands", function()
   local expected = {
-    "Zoho: Configure", "Zoho: Create Customer Project", "Zoho: Link Project ID",
+    "Zoho: Configure", "Zoho: Link Project ID",
     "Zoho: Sync Current Project", "Zoho: Trigger Copilot Studio Agent", "Zoho: Clear Cache",
     "Zoho: Diagnose",
   }
   for _, c in ipairs(expected) do assert(commands[c], "Missing command: " .. c) end
+  assert(commands["Zoho: Create Customer Project"] == nil, "Removed command should not be registered")
+  assert(zoho.createCustomerProject == nil, "zoho.createCustomerProject should be removed")
 end)
 
 -- 2. Auth caching + 10/10m rate-limit guard
@@ -283,6 +285,7 @@ test("paginated Zoho v3 sync, idempotent patching, and HTML escaping", function(
   assert(pages[currentPage]:find("Keep this untouched!", 1, true))
   assert(not pages[currentPage]:find("old data", 1, true))
   assert(pages[currentPage]:find("Task A", 1, true))
+  assert(pages[currentPage]:find('status: "Active"', 1, true), "Expected status frontmatter to be synced from Zoho project")
   assert(pages[currentPage]:find('zoho_last_sync: "2026%-12%-15T'))
 
   local w = zoho.dashboard()
@@ -299,6 +302,7 @@ test("Link Project ID scaffolds dashboard/buttons/markers on plain pages", funct
   local txt = pages[currentPage]
   assert(txt:find('zoho_project_id: "777"', 1, true))
   assert(txt:find("${zoho.syncButton()}", 1, true))
+  assert(not txt:find("${zoho.linkButton()}", 1, true), "Scaffold must not include linkButton")
   assert(txt:find("${zoho.dashboard()}", 1, true))
   assert(txt:find("<!-- ZOHO:START -->", 1, true))
   assert(txt:find("Existing customer background.", 1, true))
@@ -614,6 +618,56 @@ test("renders Dashboard-compatible chips, progress bars, and status bars in tabl
   local dashHtml = zoho.renderDashboardHtml(snap, "")
   assert(dashHtml:find("Tasks by Status", 1, true) and dashHtml:find("zoho-bars", 1, true))
   assert(dashHtml:find("sb-chip", 1, true))
+end)
+
+-- 12. Frontmatter status update, removed link button, and missing frontmatter parameter notifications
+test("updates frontmatter status on sync, removes link button, and reports missing frontmatter params", function()
+  -- Link button is a no-op and omitted from page scaffolds
+  assert(zoho.linkButton() == "", "zoho.linkButton() should be a deprecated no-op returning empty string")
+  currentPage = "Customers/Gamma"
+  pages[currentPage] = '---\ncustomer: "Gamma"\nstatus: ""\nzoho_project_id: ""\n---\n\n${zoho.dashboard()}\n'
+  assert(not zoho.ensurePageScaffold("# Gamma\n"):find("${zoho.linkButton()}", 1, true), "Scaffold must not include linkButton")
+
+  -- Dashboard empty state guides user to frontmatter instead of Link Zoho Project button
+  local emptyDash = zoho.dashboard()
+  assert(emptyDash.html:find("zoho_project_id", 1, true), "Empty dashboard should mention zoho_project_id")
+  assert(not emptyDash.html:find("Link Zoho Project", 1, true), "Empty dashboard must not mention Link Zoho Project")
+
+  -- Missing both zoho_project_id and zoho_portal_id (no default portal configured)
+  notifications = {}
+  local s1, err1 = zoho.syncCurrentPage()
+  assert(s1 == nil and err1:find("zoho_project_id", 1, true) and err1:find("zoho_portal_id", 1, true))
+  assert(#notifications == 1 and notifications[1].lvl == "error" and notifications[1].msg:find("frontmatter", 1, true))
+
+  -- Missing only zoho_portal_id
+  pages[currentPage] = '---\ncustomer: "Gamma"\nzoho_project_id: "88"\n---\n'
+  notifications = {}
+  local s2, err2 = zoho.syncCurrentPage()
+  assert(s2 == nil and err2:find("zoho_portal_id", 1, true) and not err2:find("zoho_project_id", 1, true))
+  assert(#notifications == 1 and notifications[1].lvl == "error")
+
+  -- Missing only zoho_project_id when defaultPortalId is set
+  store[zoho.KEYS.creds] = zoho.jsonEncode({ dataCenter = "com", clientId = "c", clientSecret = "s", refreshToken = "r", defaultPortalId = "999" })
+  store[zoho.KEYS.token] = zoho.jsonEncode({ accessToken = "live-tok", expiresAt = 9999999999, dc = "com", fingerprint = "c|com|1" })
+  pages[currentPage] = '---\ncustomer: "Gamma"\n---\n'
+  notifications = {}
+  local s3, err3 = zoho.syncCurrentPage()
+  assert(s3 == nil and err3:find("zoho_project_id", 1, true) and not err3:find("zoho_portal_id", 1, true))
+  assert(#notifications == 1 and notifications[1].lvl == "error")
+
+  -- Updating an existing status in frontmatter on sync
+  pages[currentPage] = '---\ncustomer: "Gamma"\nstatus: "Active"\nzoho_project_id: "88"\nzoho_portal_id: "999"\n---\n'
+  fetchQueue[#fetchQueue + 1] = function()
+    return { ok = true, status = 200, body = zoho.jsonEncode({ project = { id_string = "88", name = "Gamma Rollout", status = { name = "On Hold" }, percent_complete = 30 } }) }
+  end
+  fetchQueue[#fetchQueue + 1] = function() return { ok = true, status = 200, body = zoho.jsonEncode({ milestones = {} }) } end
+  fetchQueue[#fetchQueue + 1] = function() return { ok = true, status = 200, body = zoho.jsonEncode({ tasks = {} }) } end
+  fetchQueue[#fetchQueue + 1] = function() return { ok = true, status = 200, body = zoho.jsonEncode({ bugs = {} }) } end
+
+  local snap = assert(zoho.syncCurrentPage({ nowDay = zoho.parseDate("2026-12-15"), now = 1797357600 }))
+  assert(snap.project.status == "On Hold")
+  assert(pages[currentPage]:find('status: "On Hold"', 1, true), "Expected existing status frontmatter to be updated to On Hold")
+  assert(not pages[currentPage]:find('status: "Active"', 1, true), "Old status value should be replaced")
 end)
 
 print(string.format("\nAll %d Lua test suites passed.", passed))

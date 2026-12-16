@@ -21,7 +21,6 @@ zoho.KEYS = {
 zoho.defaults = {
   dataCenter = "com",
   defaultPortalId = "",
-  projectFolder = "Customers",
   windowMode = "iso", -- "iso" (Mon-Sun) or "rolling7"
   perPage = 100,
   maxPages = 25,
@@ -381,7 +380,6 @@ local CONFIG_FIELDS = {
   { key = "clientSecret",    label = "Zoho Self Client Secret", required = true },
   { key = "refreshToken",    label = "Zoho Refresh Token (from bootstrap script)", required = true },
   { key = "defaultPortalId", label = "Default Zoho Portal ID (optional)" },
-  { key = "projectFolder",   label = "Folder for new customer project pages" },
   { key = "windowMode",      label = "Weekly window: 'iso' (Mon-Sun) or 'rolling7'" },
   { key = "webhookUrl",      label = "Power Automate HTTP trigger URL (optional)" },
   { key = "webhookSecret",   label = "X-Webhook-Secret header value (optional)", ifNonBlank = "webhookUrl" },

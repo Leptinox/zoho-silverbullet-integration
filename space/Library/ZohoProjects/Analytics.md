@@ -236,7 +236,7 @@ end
 
 function zoho.updateFrontmatter(text, updates)
   local fm = zoho.parseFrontmatter(text)
-  local keyOrder = { "customer", "zoho_project_id", "zoho_portal_id", "zoho_last_sync" }
+  local keyOrder = { "customer", "status", "zoho_project_id", "zoho_portal_id", "zoho_last_sync" }
   local keys = {}
   for _, k in ipairs(keyOrder) do if updates[k] ~= nil then keys[#keys + 1] = k end end
   for k in pairs(updates) do

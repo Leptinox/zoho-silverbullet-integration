@@ -1,6 +1,6 @@
 # Zoho Projects — Commands & Page Workflows
 
-Registers all SilverBullet v3 commands and handles syncing, linking existing pages, and creating new customer project pages.
+Registers all SilverBullet v3 commands and handles syncing and linking existing pages.
 
 ```space-lua
 -- priority: 30
@@ -42,7 +42,7 @@ function zoho.ensurePageScaffold(text)
   local out = text
   if not out:find("${zoho.dashboard(", 1, true) then
     local fm = zoho.parseFrontmatter(out)
-    local insert = "\n${zoho.syncButton()} ${zoho.copilotButton()} ${zoho.linkButton()}\n\n${zoho.dashboard()}\n"
+    local insert = "\n${zoho.syncButton()} ${zoho.copilotButton()}\n\n${zoho.dashboard()}\n"
     if fm.endLine > 0 then
       local lines = {}
       for i = 1, fm.endLine do lines[#lines + 1] = fm.lines[i] end
@@ -76,8 +76,17 @@ function zoho.syncCurrentPage(opts)
   local projectId = zoho.firstNonBlank(opts.projectId, fm.zoho_project_id)
   local portalId = zoho.firstNonBlank(opts.portalId, fm.zoho_portal_id, settings.defaultPortalId)
 
-  if zoho.isBlank(projectId) then zoho.notify("No zoho_project_id on this page. Click 'Link Zoho Project'.", "error"); return nil end
-  if zoho.isBlank(portalId) then zoho.notify("No Portal ID set. Configure a default in 'Zoho: Configure'.", "error"); return nil end
+  local missing = {}
+  if zoho.isBlank(projectId) then missing[#missing + 1] = "zoho_project_id" end
+  if zoho.isBlank(portalId) then missing[#missing + 1] = "zoho_portal_id" end
+  if #missing > 0 then
+    local msg = "Missing required frontmatter parameter(s): " .. table.concat(missing, ", ")
+      .. ". Add them to this page's frontmatter"
+      .. (zoho.isBlank(portalId) and " (or set a Default Portal ID in 'Zoho: Configure')" or "")
+      .. " and try again."
+    zoho.notify(msg, "error")
+    return nil, msg
+  end
 
   if type(zoho.fetchProjectBundle) ~= "function" then
     local msg = "Zoho Api module is not loaded (fetchProjectBundle is nil). Update Library/ZohoProjects/Api.md and run 'System: Reload'."
@@ -103,6 +112,7 @@ function zoho.syncCurrentPage(opts)
   local updated = zoho.patchZohoBlock(zoho.ensurePageScaffold(text), zoho.renderSnapshotMarkdown(snap))
   updated = zoho.updateFrontmatter(updated, {
     customer = snap.customer,
+    status = snap.project.status,
     zoho_project_id = tostring(projectId),
     zoho_portal_id = tostring(portalId),
     zoho_last_sync = snap.lastSync,
@@ -149,60 +159,6 @@ function zoho.linkProjectToCurrentPage(opts)
     zoho.syncCurrentPage({ pageName = pageName, projectId = projectId, portalId = portalId, now = opts.now })
   end
   return true
-end
-
-function zoho.createCustomerProject(opts)
-  opts = opts or {}
-  local settings = zoho.getSettings()
-  local customer = opts.customer or editor.prompt("Customer name", "")
-  if customer == nil or zoho.isBlank(customer) then return nil end
-  customer = zoho.trim(customer)
-
-  local projectId = opts.projectId
-  if projectId == nil then
-    projectId = editor.prompt("Zoho Project ID (optional, leave blank to link later)", "")
-    if projectId == nil then return nil end
-  end
-  projectId = zoho.trim(projectId)
-
-  local folder = zoho.trim(opts.folder or settings.projectFolder or "Customers"):gsub("/+$", "")
-  local safeName = customer:gsub("[/\\:%*%?\"<>|]+", "-")
-  local pageName = (folder ~= "" and (folder .. "/") or "") .. safeName
-
-  local content = table.concat({
-    "---",
-    "tags:",
-    "  - customer-project",
-    "  - zoho-project",
-    'customer: "' .. customer:gsub('"', '\\"') .. '"',
-    'zoho_project_id: "' .. projectId .. '"',
-    'zoho_portal_id: "' .. tostring(opts.portalId or settings.defaultPortalId or "") .. '"',
-    'zoho_last_sync: ""',
-    "---",
-    "",
-    "# " .. customer .. " — Project Overview",
-    "",
-    "${zoho.syncButton()} ${zoho.copilotButton()} ${zoho.linkButton()}",
-    "",
-    "${zoho.dashboard()}",
-    "",
-    zoho.BLOCK_START,
-    "*(Click **Sync Zoho** to populate tasks, milestones, and issues.)*",
-    zoho.BLOCK_END,
-    "",
-    "## " .. zoho.STOPPERS_HEADING,
-    "- Add manual customer blockers, escalations, or context here. These bullets are automatically included when triggering Copilot Studio.",
-    "",
-    "## " .. zoho.DISPATCH_HEADING,
-    "",
-  }, "\n")
-
-  space.writePage(pageName, content)
-  if editor and editor.navigate then pcall(editor.navigate, pageName) end
-  if projectId ~= "" and zoho.getCredentials() then
-    zoho.syncCurrentPage({ pageName = pageName, projectId = projectId, now = opts.now })
-  end
-  return pageName
 end
 
 local REQUIRED_MODULES = { "Config", "Auth", "Api", "Analytics", "Renderer", "Copilot", "Commands" }
@@ -253,7 +209,6 @@ end
 
 if type(command) == "table" and type(command.define) == "function" then
   command.define { name = "Zoho: Configure", description = "Set Zoho Self Client credentials and Copilot webhook", run = safeRun("Zoho: Configure", function() zoho.configure() end) }
-  command.define { name = "Zoho: Create Customer Project", description = "Create a customer project page with optional Zoho Project ID", run = safeRun("Zoho: Create Customer Project", function() zoho.createCustomerProject() end) }
   command.define { name = "Zoho: Link Project ID", description = "Link a Zoho Project ID to the current page", run = safeRun("Zoho: Link Project ID", function() zoho.linkProjectToCurrentPage() end) }
   command.define { name = "Zoho: Sync Current Project", description = "Fetch Zoho project tasks, milestones, and issues", run = safeRun("Zoho: Sync Current Project", function() zoho.syncCurrentPage() end) }
   command.define { name = "Zoho: Trigger Copilot Studio Agent", description = "Send weekly project brief to Power Automate / Copilot Studio", run = safeRun("Zoho: Trigger Copilot Studio Agent", function() zoho.triggerCopilot() end) }

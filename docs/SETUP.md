@@ -33,7 +33,7 @@ Open the Command Palette (`Cmd/Ctrl+K`) → **`Library: Manager`** → **Install
 ```text
 github:Leptinox/zoho-silverbullet-integration@main/space/Library/ZohoProjects.md
 ```
-*(Optional: copy `space/Templates/CustomerProject.md` into `<your-space>/Templates/CustomerProject.md`, though `Zoho: Create Customer Project` works even without it.)*
+*(Optional: copy `space/Templates/CustomerProject.md` into `<your-space>/Templates/CustomerProject.md` as a starting template for customer project pages.)*
 
 **Option B — Manual copy:**
 - `space/Library/ZohoProjects/*.md` → `<your-space>/Library/ZohoProjects/`
@@ -42,14 +42,13 @@ github:Leptinox/zoho-silverbullet-integration@main/space/Library/ZohoProjects.md
 Reload SilverBullet (`System: Reload` or refresh the browser tab).
 
 Then open the Command Palette (`Cmd/Ctrl+K`) and run **`Zoho: Configure`**:
-- Enter your Zoho data center (`com`, `eu`, `in`, etc.), Client ID, Client Secret, Refresh Token, Default Portal ID, project folder (default `Customers`), weekly window (`iso` Mon–Sun or `rolling7`), and your Power Automate HTTP trigger URL + optional `X-Webhook-Secret`.
+- Enter your Zoho data center (`com`, `eu`, `in`, etc.), Client ID, Client Secret, Refresh Token, Default Portal ID, weekly window (`iso` Mon–Sun or `rolling7`), and your Power Automate HTTP trigger URL + optional `X-Webhook-Secret`.
 - All credentials are stored per-browser in SilverBullet's `clientStore`, never in Markdown files.
 
 Optional non-secret overrides can also be set in your `CONFIG` page:
 ```space-lua
 config.set("zoho", {
   windowMode = "iso",
-  projectFolder = "Customers",
   askInstructions = true,
 })
 ```
@@ -72,7 +71,5 @@ config.set("zoho", {
 
 ## 4. Daily Workflow
 
-- **New customer project:** Run `Zoho: Create Customer Project`, enter the customer name and optional Zoho Project ID.
-- **Existing customer page:** Open the page and run `Zoho: Link Project ID` (auto-adds frontmatter, buttons, dashboard, and sync markers, then syncs).
-- **Refresh live data:** Click **Sync Zoho** (or run `Zoho: Sync Current Project`). Only the `<!-- ZOHO:START --> ... <!-- ZOHO:END -->` block is rewritten; your `## Stoppers & Notes` and other notes remain untouched.
+- **Customer project page:** Add `zoho_project_id` (and optionally `zoho_portal_id`) to your project page's frontmatter, then click **Sync Zoho** (or run `Zoho: Sync Current Project`). Only the `<!-- ZOHO:START --> ... <!-- ZOHO:END -->` block and frontmatter fields (`status`, `zoho_last_sync`, etc.) are rewritten; your `## Stoppers & Notes` and other notes remain untouched.
 - **Trigger Copilot Studio:** Add any manual blockers under `## Stoppers & Notes`, then click **Send Weekly Update to Copilot**. The run result is appended to `## Copilot Dispatch Log`.

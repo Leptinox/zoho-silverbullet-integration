@@ -1,7 +1,7 @@
 ---
 tags: meta/library
 name: Library/ZohoProjects
-version: "1.4.2"
+version: "2.0.0"
 files:
   - ZohoProjects/Config.md
   - ZohoProjects/Auth.md
@@ -19,5 +19,5 @@ Pure Space Lua integration that links customer pages to **Zoho Projects (REST AP
 ## Quick Start
 
 1. Run `Zoho: Configure` from the Command Palette (`Cmd/Ctrl+K`).
-2. Run `Zoho: Create Customer Project` (or `Zoho: Link Project ID` on an existing page).
+2. Add `zoho_project_id` (and optionally `zoho_portal_id`) to a customer project page's frontmatter.
 3. Click **Sync Zoho** to populate the page, and **Send Weekly Update to Copilot** to trigger your agent.

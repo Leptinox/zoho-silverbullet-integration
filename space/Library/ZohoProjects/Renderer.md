@@ -395,8 +395,10 @@ function zoho.copilotButton(label)
   return actionBtn(label or "Send Weekly Update to Copilot", "zoho-btn-copilot", function() zoho.triggerCopilot() end)
 end
 
-function zoho.linkButton(label)
-  return actionBtn(label or "Link Zoho Project", "", function() zoho.linkProjectToCurrentPage() end)
+-- Deprecated: Link button removed in favor of editing frontmatter directly.
+-- Kept as a no-op so existing pages containing `${zoho.linkButton()}` render cleanly.
+function zoho.linkButton()
+  return ""
 end
 
 local function currentTextAndFm()
@@ -502,7 +504,7 @@ function zoho.dashboard(projectId)
   local pid = zoho.firstNonBlank(projectId, fm.zoho_project_id)
   if zoho.isBlank(pid) then
     return widget.new {
-      html = '<div class="zoho-sub">No Zoho project linked yet. Click <strong>Link Zoho Project</strong> to add a Project ID.</div>',
+      html = '<div class="zoho-sub">Missing <code>zoho_project_id</code> in frontmatter. Add <code>zoho_project_id</code> (and optionally <code>zoho_portal_id</code>) to this page\'s frontmatter, then click <strong>Sync Zoho</strong>.</div>',
       display = "block",
       cssClasses = { "zoho-dashboard" },
     }
