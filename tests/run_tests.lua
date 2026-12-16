@@ -536,26 +536,18 @@ test("renders Dashboard-compatible chips, progress bars, and status bars in tabl
   assert(zoho.severityTone("Major") == "warning")
   assert(zoho.severityTone("Normal") == "info")
 
-  -- Fallback chip when Library/silverbulletmd/Dashboard (widgets.chip) is not installed
-  widgets = nil
-  local fbChip = zoho.chip("Blocked <1>", "danger", "Needs review")
-  assert(fbChip.display == "inline")
-  assert(fbChip.html:find("sb-chip", 1, true) and fbChip.html:find("sb-tone-danger", 1, true))
-  assert(fbChip.html:find("Blocked &lt;1&gt;", 1, true) and fbChip.html:find('title="Needs review"', 1, true))
-
-  -- Delegates directly to widgets.chip when Dashboard library is installed
-  local chipCall = nil
+  -- Always returns an inline HTML-string widget (never a DOM node object that breaks in Markdown tables),
+  -- styled with Library/silverbulletmd/Dashboard's .sb-chip and .sb-tone-* classes
   widgets = {
-    chip = function(label, opts)
-      chipCall = { label = label, opts = opts }
-      return { delegated = "chip", label = label, opts = opts }
-    end,
+    chip = function() error("zoho.chip must not delegate to DOM-returning widgets.chip") end,
     bars = function(rows)
       return { delegated = "bars", rows = rows }
     end,
   }
-  local dChip = zoho.chip("In Progress", "info", "Active")
-  assert(dChip.delegated == "chip" and chipCall.label == "In Progress" and chipCall.opts.tone == "info" and chipCall.opts.title == "Active")
+  local chipW = zoho.chip("Blocked <1>", "danger", "Needs review")
+  assert(chipW.display == "inline" and type(chipW.html) == "string")
+  assert(chipW.html:find("sb-chip", 1, true) and chipW.html:find("sb-tone-danger", 1, true))
+  assert(chipW.html:find("Blocked &lt;1&gt;", 1, true) and chipW.html:find('title="Needs review"', 1, true))
 
   -- Inline progress bar widget
   local p0 = zoho.progress(0)
@@ -565,21 +557,21 @@ test("renders Dashboard-compatible chips, progress bars, and status bars in tabl
   assert(p50.html:find("sb-tone-info", 1, true) and p50.html:find("50%", 1, true))
   assert(p100.html:find("sb-tone-success", 1, true) and p100.html:find("100%", 1, true))
 
-  -- Full snapshot with special characters in status/priority/severity to verify safe Lua + Markdown escaping
+  -- Full snapshot with special characters and ISO datetimes to verify safe Lua + Markdown escaping & compact dates
   local tue = zoho.parseDate("2026-12-15")
   local snap = zoho.buildSnapshot({
     project = { id = "P9", portalId = "PORT1", name = "Pretty Project", status = "Active", percentComplete = 60, owner = "Alice" },
     milestones = {
-      { id = "M1", name = "Phase 1", status = "Open", completed = false, dueDate = "2026-12-10", owner = "Alice", percentComplete = 40 },
-      { id = "M2", name = "Phase 2", status = "Completed", completed = true, completedAt = "2026-12-15T10:00:00Z", dueDate = "2026-12-15", owner = "Bob", percentComplete = 100 },
+      { id = "M1", name = "Phase 1", status = "Open", completed = false, dueDate = "2026-12-10T17:00:00Z", owner = "Alice", percentComplete = 40 },
+      { id = "M2", name = "Phase 2", status = "Completed", completed = true, completedAt = "2026-12-15T10:00:00Z", dueDate = "2026-12-15", owner = "", percentComplete = 100 },
     },
     tasks = {
-      { id = "T1", name = "Fix API", description = "Investigate timeout", status = 'Blocked | "Urgent"', priority = "High", assignee = "Alice", dueDate = "2026-12-12", completed = false, percentComplete = 25 },
-      { id = "T2", name = "Review PR", description = "", status = "In Review", priority = "Medium", assignee = "Bob", dueDate = "2026-12-22", completed = false, percentComplete = 80 },
-      { id = "T3", name = "Ship v1", description = "Released", status = "Closed", priority = "Normal", assignee = "Alice", completed = true, completedAt = "2026-12-14T12:00:00Z", percentComplete = 100 },
+      { id = "T1", name = "Fix API", description = "Investigate timeout", status = 'Blocked | "Urgent"', priority = "High", assignee = "Alice", dueDate = "2026-12-12T17:00:00Z", completed = false, percentComplete = 25 },
+      { id = "T2", name = "Review PR", description = "", status = "In Review", priority = "Medium", assignee = "Bob", dueDate = "2026-12-22T17:00:00Z", completed = false, percentComplete = 80 },
+      { id = "T3", name = "Ship v1", description = "Released", status = "Closed", priority = "Normal", assignee = "", completed = true, completedAt = "2026-12-14T12:00:00Z", percentComplete = 100 },
     },
     issues = {
-      { id = "B1", title = "Login 500", severity = "Critical", status = "In Progress", assignee = "Bob", dueDate = "2026-12-18", isOpen = true },
+      { id = "B1", title = "Login 500", severity = "Critical", status = "In Progress", assignee = "Bob", dueDate = "2026-12-18T17:00:00Z", isOpen = true },
     },
   }, { nowDay = tue, customer = "Acme" })
   zoho.saveSnapshot(snap)
@@ -589,12 +581,15 @@ test("renders Dashboard-compatible chips, progress bars, and status bars in tabl
   assert(md:find('${zoho.chip("Completed", "success")}', 1, true), "Expected completed milestone chip")
   assert(md:find('${zoho.chip("Milestone", "accent")}', 1, true), "Expected weekly milestone type chip")
   assert(md:find('${zoho.chip("Task", "success")}', 1, true), "Expected weekly task type chip")
-  assert(md:find('${zoho.chip("2026-12-12", "danger", "Overdue")}', 1, true), "Expected overdue due-date chip")
+  assert(md:find('${zoho.chip("2026-12-12", "danger", "Overdue")}', 1, true), "Expected trimmed overdue due-date chip")
+  assert(md:find("| Bob | 2026-12-22 |", 1, true), "Expected trimmed due date in Active Tasks")
+  assert(md:find("| Released | — | 2026-12-14 |", 1, true), "Expected em-dash owner and trimmed completed date")
+  assert(not md:find("T17:00:00Z", 1, true), "ISO time suffixes should be trimmed in rendered tables")
   assert(md:find('${zoho.chip("In Review", "accent")}', 1, true), "Expected review status chip")
   assert(md:find('${zoho.chip("Critical", "danger")}', 1, true), "Expected critical severity chip")
   assert(md:find('${zoho.progress(25)}', 1, true), "Expected inline progress widget")
 
-  -- Every generated ${...} expression in the rendered Markdown must be valid, evaluable Space Lua
+  -- Every generated ${...} expression in the rendered Markdown must be valid, evaluable Space Lua returning an HTML string widget
   local exprCount = 0
   for expr in md:gmatch("%${([^}]+)}") do
     exprCount = exprCount + 1
@@ -602,7 +597,7 @@ test("renders Dashboard-compatible chips, progress bars, and status bars in tabl
     local fn, err = load("return " .. expr)
     assert(fn, "Invalid Lua expression in Markdown: " .. expr .. " (" .. tostring(err) .. ")")
     local res = fn()
-    assert(type(res) == "table", "Expected widget result from: " .. expr)
+    assert(type(res) == "table" and type(res.html) == "string", "Expected HTML-string widget from: " .. expr)
   end
   assert(exprCount >= 14, "Expected at least 14 inline widget expressions, got " .. exprCount)
 

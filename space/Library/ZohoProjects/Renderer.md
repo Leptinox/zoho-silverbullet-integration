@@ -66,6 +66,13 @@ html[data-sb-scheme="dark"] .zoho-dashboard, .sb-dark .zoho-dashboard {
 .zoho-tone-accent  { --z-tone: var(--tone-accent, #6d28d9);  --z-tone-soft: var(--tone-accent-soft, rgba(124, 58, 237, 0.14)); }
 .zoho-tone-neutral { --z-tone: var(--tone-neutral, #475569); --z-tone-soft: var(--tone-neutral-soft, rgba(100, 116, 139, 0.14)); }
 
+html[data-sb-scheme="dark"] .zoho-tone-success, .sb-dark .zoho-tone-success { --z-tone: var(--tone-success, #4ade80); --z-tone-soft: var(--tone-success-soft, rgba(74, 222, 128, 0.16)); }
+html[data-sb-scheme="dark"] .zoho-tone-warning, .sb-dark .zoho-tone-warning { --z-tone: var(--tone-warning, #fbbf24); --z-tone-soft: var(--tone-warning-soft, rgba(251, 191, 36, 0.16)); }
+html[data-sb-scheme="dark"] .zoho-tone-danger,  .sb-dark .zoho-tone-danger  { --z-tone: var(--tone-danger, #f87171);  --z-tone-soft: var(--tone-danger-soft, rgba(248, 113, 113, 0.16)); }
+html[data-sb-scheme="dark"] .zoho-tone-info,    .sb-dark .zoho-tone-info    { --z-tone: var(--tone-info, #38bdf8);    --z-tone-soft: var(--tone-info-soft, rgba(56, 189, 248, 0.16)); }
+html[data-sb-scheme="dark"] .zoho-tone-accent,  .sb-dark .zoho-tone-accent  { --z-tone: var(--tone-accent, #c084fc);  --z-tone-soft: var(--tone-accent-soft, rgba(192, 132, 252, 0.16)); }
+html[data-sb-scheme="dark"] .zoho-tone-neutral, .sb-dark .zoho-tone-neutral { --z-tone: var(--tone-neutral, #cbd5e1); --z-tone-soft: var(--tone-neutral-soft, rgba(148, 163, 184, 0.18)); }
+
 .zoho-chip {
   display: inline-block;
   padding: 0 5px;
@@ -83,18 +90,19 @@ html[data-sb-scheme="dark"] .zoho-dashboard, .sb-dark .zoho-dashboard {
 .zoho-prog {
   display: inline-flex;
   align-items: center;
-  gap: 0.4em;
+  gap: 0.35em;
   white-space: nowrap;
   vertical-align: middle;
   font-variant-numeric: tabular-nums;
 }
 .zoho-prog-track {
   display: inline-block;
-  width: 3.2em;
+  flex-shrink: 0;
+  width: 2.6em;
   height: 0.45em;
   border-radius: 3px;
   overflow: hidden;
-  background: var(--sb-tone-soft, var(--z-tone-soft, rgba(100, 116, 139, 0.18)));
+  background: var(--sb-tone-soft, var(--z-tone-soft, rgba(100, 116, 139, 0.22)));
 }
 .zoho-prog-fill {
   display: block;
@@ -104,9 +112,8 @@ html[data-sb-scheme="dark"] .zoho-dashboard, .sb-dark .zoho-dashboard {
 }
 .zoho-prog-val {
   font-size: 0.85em;
-  color: var(--subtle-color, var(--text-muted, #64748b));
-  min-width: 2.4em;
-  text-align: right;
+  color: var(--subtle-color, var(--text-muted, inherit));
+  white-space: nowrap;
 }
 
 .zoho-bars {
@@ -259,16 +266,12 @@ function zoho.severityTone(severity)
   return "neutral"
 end
 
--- Inline chip widget: delegates to Library/silverbulletmd/Dashboard's widgets.chip when installed,
--- and falls back to an equivalent inline chip widget otherwise.
+-- Inline chip widget styled with Library/silverbulletmd/Dashboard's `.sb-chip` & `.sb-tone-*` classes.
+-- Always returns an HTML string (not a DOM node) so SilverBullet Markdown table cells render it
+-- instead of stringifying `{html = {}, _isWidget = true}`.
 function zoho.chip(label, tone, title)
   local t = normalizeTone(tone)
   local txt = tostring(label or "")
-  if type(widgets) == "table" and type(widgets.chip) == "function" then
-    local opts = { tone = t }
-    if title and title ~= "" then opts.title = tostring(title) end
-    return widgets.chip(txt, opts)
-  end
   local titleAttr = (title and title ~= "") and (' title="' .. zoho.escHtml(title) .. '"') or ""
   return widget.new {
     html = '<span class="sb-chip zoho-chip sb-tone-' .. t .. ' zoho-tone-' .. t .. '"' .. titleAttr .. ">"
@@ -554,6 +557,13 @@ local function progressExpr(pct)
   return "${zoho.progress(" .. tostring(n) .. ")}"
 end
 
+local function shortDate(v)
+  local s = zoho.trim(v)
+  if s == "" then return "—" end
+  local iso = s:match("^(%d%d%d%d%-%d%d%-%d%d)[T ]")
+  return iso or s
+end
+
 function zoho.renderSnapshotMarkdown(snap)
   local p, win = snap.project or {}, snap.weekWindow or {}
   local health = p.health or "On Track"
@@ -562,8 +572,8 @@ function zoho.renderSnapshotMarkdown(snap)
     string.format("- **Project:** %s (`%s`) %s %s",
       p.name or "", p.id or "", chipExpr(health, zoho.healthTone(health)), progressExpr(p.percentComplete or 0)),
     string.format("- **Owner:** %s | **Dates:** %s → %s | **Last Sync:** %s",
-      p.owner ~= "" and p.owner or "Unassigned", p.startDate ~= "" and p.startDate or "—",
-      p.endDate ~= "" and p.endDate or "—", snap.lastSync or ""),
+      p.owner ~= "" and p.owner or "Unassigned", shortDate(p.startDate),
+      shortDate(p.endDate), snap.lastSync or ""),
   }
 
   -- Milestones
@@ -573,7 +583,7 @@ function zoho.renderSnapshotMarkdown(snap)
       msRows[#msRows + 1] = {
         chipExpr(label, tone),
         ms.name,
-        ms.dueDate ~= "" and ms.dueDate or "—",
+        shortDate(ms.dueDate),
         ms.owner ~= "" and ms.owner or "—",
         progressExpr(ms.percentComplete or 0),
       }
@@ -587,11 +597,23 @@ function zoho.renderSnapshotMarkdown(snap)
   -- Weekly highlights
   local wkRows = {}
   for _, ms in ipairs((snap.completedThisWeek and snap.completedThisWeek.milestones) or {}) do
-    wkRows[#wkRows + 1] = { chipExpr("Milestone", "accent"), ms.name, "—", ms.owner, ms.completedAt }
+    wkRows[#wkRows + 1] = {
+      chipExpr("Milestone", "accent"),
+      ms.name,
+      "—",
+      ms.owner ~= "" and ms.owner or "—",
+      shortDate(ms.completedAt),
+    }
   end
   for _, t in ipairs((snap.completedThisWeek and snap.completedThisWeek.tasks) or {}) do
     local desc = (t.description and t.description ~= "") and t.description or "—"
-    wkRows[#wkRows + 1] = { chipExpr("Task", "success"), t.name, desc, t.assignee, t.completedAt }
+    wkRows[#wkRows + 1] = {
+      chipExpr("Task", "success"),
+      t.name,
+      desc,
+      t.assignee ~= "" and t.assignee or "—",
+      shortDate(t.completedAt),
+    }
   end
   out[#out + 1] = string.format("\n### Completed This Week (%s → %s)\n%s",
     win.start or "", win["end"] or "", mdTable({ "Type", "Item", "Description", "Owner", "Completed" }, wkRows, "Nothing completed in this window."))
@@ -601,7 +623,8 @@ function zoho.renderSnapshotMarkdown(snap)
   for _, t in ipairs((snap.stoppers and snap.stoppers.overdueTasks) or {}) do overdueIds[t.id] = true end
   local taskRows = {}
   for _, t in ipairs(snap.activeTasks or {}) do
-    local dueCell = t.dueDate ~= "" and (overdueIds[t.id] and chipExpr(t.dueDate, "danger", "Overdue") or t.dueDate) or "—"
+    local dueTxt = shortDate(t.dueDate)
+    local dueCell = dueTxt ~= "—" and (overdueIds[t.id] and chipExpr(dueTxt, "danger", "Overdue") or dueTxt) or "—"
     local desc = (t.description and t.description ~= "") and t.description or "—"
     taskRows[#taskRows + 1] = {
       t.name,
@@ -623,7 +646,7 @@ function zoho.renderSnapshotMarkdown(snap)
       chipExpr(b.severity, zoho.severityTone(b.severity)),
       chipExpr(b.status, zoho.statusTone(b.status)),
       b.assignee ~= "" and b.assignee or "—",
-      b.dueDate ~= "" and b.dueDate or "—",
+      shortDate(b.dueDate),
     }
   end
   out[#out + 1] = "\n### Open Issues\n" .. mdTable({ "Issue", "Severity", "Status", "Assignee", "Due" }, issueRows, "No open issues.")

@@ -1,7 +1,7 @@
 ---
 tags: meta/library
 name: Library/ZohoProjects
-version: "1.4.0"
+version: "1.4.1"
 files:
   - ZohoProjects/Config.md
   - ZohoProjects/Auth.md
