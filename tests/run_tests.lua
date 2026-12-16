@@ -516,4 +516,107 @@ test("syncs and displays sanitized task descriptions in snapshot, dashboard, and
   assert(payload.stoppers.overdueTasks[1].description == "Open port 443 & verify <TLS> | proxy.\n- Staging\n- Prod")
 end)
 
+-- 11. Dashboard-compatible chip, progress, and status bar widgets + prettified Markdown tables
+test("renders Dashboard-compatible chips, progress bars, and status bars in tables and dashboard", function()
+  -- Semantic tone mapping
+  assert(zoho.healthTone("On Track") == "success")
+  assert(zoho.healthTone("At Risk") == "warning")
+  assert(zoho.healthTone("Delayed") == "danger")
+  assert(zoho.statusTone("In Progress") == "info")
+  assert(zoho.statusTone("Blocked") == "danger")
+  assert(zoho.statusTone("On Hold") == "warning")
+  assert(zoho.statusTone("In Review") == "accent")
+  assert(zoho.statusTone("Closed") == "success")
+  assert(zoho.statusTone("Open") == "neutral")
+  assert(zoho.priorityTone("Urgent") == "danger")
+  assert(zoho.priorityTone("High") == "warning")
+  assert(zoho.priorityTone("Medium") == "info")
+  assert(zoho.priorityTone("Low") == "neutral")
+  assert(zoho.severityTone("Showstopper") == "danger")
+  assert(zoho.severityTone("Major") == "warning")
+  assert(zoho.severityTone("Normal") == "info")
+
+  -- Fallback chip when Library/silverbulletmd/Dashboard (widgets.chip) is not installed
+  widgets = nil
+  local fbChip = zoho.chip("Blocked <1>", "danger", "Needs review")
+  assert(fbChip.display == "inline")
+  assert(fbChip.html:find("sb-chip", 1, true) and fbChip.html:find("sb-tone-danger", 1, true))
+  assert(fbChip.html:find("Blocked &lt;1&gt;", 1, true) and fbChip.html:find('title="Needs review"', 1, true))
+
+  -- Delegates directly to widgets.chip when Dashboard library is installed
+  local chipCall = nil
+  widgets = {
+    chip = function(label, opts)
+      chipCall = { label = label, opts = opts }
+      return { delegated = "chip", label = label, opts = opts }
+    end,
+    bars = function(rows)
+      return { delegated = "bars", rows = rows }
+    end,
+  }
+  local dChip = zoho.chip("In Progress", "info", "Active")
+  assert(dChip.delegated == "chip" and chipCall.label == "In Progress" and chipCall.opts.tone == "info" and chipCall.opts.title == "Active")
+
+  -- Inline progress bar widget
+  local p0 = zoho.progress(0)
+  local p50 = zoho.progress(50)
+  local p100 = zoho.progress(120)
+  assert(p0.html:find("sb-tone-neutral", 1, true) and p0.html:find("0%", 1, true))
+  assert(p50.html:find("sb-tone-info", 1, true) and p50.html:find("50%", 1, true))
+  assert(p100.html:find("sb-tone-success", 1, true) and p100.html:find("100%", 1, true))
+
+  -- Full snapshot with special characters in status/priority/severity to verify safe Lua + Markdown escaping
+  local tue = zoho.parseDate("2026-12-15")
+  local snap = zoho.buildSnapshot({
+    project = { id = "P9", portalId = "PORT1", name = "Pretty Project", status = "Active", percentComplete = 60, owner = "Alice" },
+    milestones = {
+      { id = "M1", name = "Phase 1", status = "Open", completed = false, dueDate = "2026-12-10", owner = "Alice", percentComplete = 40 },
+      { id = "M2", name = "Phase 2", status = "Completed", completed = true, completedAt = "2026-12-15T10:00:00Z", dueDate = "2026-12-15", owner = "Bob", percentComplete = 100 },
+    },
+    tasks = {
+      { id = "T1", name = "Fix API", description = "Investigate timeout", status = 'Blocked | "Urgent"', priority = "High", assignee = "Alice", dueDate = "2026-12-12", completed = false, percentComplete = 25 },
+      { id = "T2", name = "Review PR", description = "", status = "In Review", priority = "Medium", assignee = "Bob", dueDate = "2026-12-22", completed = false, percentComplete = 80 },
+      { id = "T3", name = "Ship v1", description = "Released", status = "Closed", priority = "Normal", assignee = "Alice", completed = true, completedAt = "2026-12-14T12:00:00Z", percentComplete = 100 },
+    },
+    issues = {
+      { id = "B1", title = "Login 500", severity = "Critical", status = "In Progress", assignee = "Bob", dueDate = "2026-12-18", isOpen = true },
+    },
+  }, { nowDay = tue, customer = "Acme" })
+  zoho.saveSnapshot(snap)
+
+  local md = zoho.renderSnapshotMarkdown(snap)
+  assert(md:find('${zoho.chip("Delayed", "danger")}', 1, true), "Expected health/milestone danger chip")
+  assert(md:find('${zoho.chip("Completed", "success")}', 1, true), "Expected completed milestone chip")
+  assert(md:find('${zoho.chip("Milestone", "accent")}', 1, true), "Expected weekly milestone type chip")
+  assert(md:find('${zoho.chip("Task", "success")}', 1, true), "Expected weekly task type chip")
+  assert(md:find('${zoho.chip("2026-12-12", "danger", "Overdue")}', 1, true), "Expected overdue due-date chip")
+  assert(md:find('${zoho.chip("In Review", "accent")}', 1, true), "Expected review status chip")
+  assert(md:find('${zoho.chip("Critical", "danger")}', 1, true), "Expected critical severity chip")
+  assert(md:find('${zoho.progress(25)}', 1, true), "Expected inline progress widget")
+
+  -- Every generated ${...} expression in the rendered Markdown must be valid, evaluable Space Lua
+  local exprCount = 0
+  for expr in md:gmatch("%${([^}]+)}") do
+    exprCount = exprCount + 1
+    assert(not expr:find("|", 1, true), "Raw pipe inside table expression breaks Markdown: " .. expr)
+    local fn, err = load("return " .. expr)
+    assert(fn, "Invalid Lua expression in Markdown: " .. expr .. " (" .. tostring(err) .. ")")
+    local res = fn()
+    assert(type(res) == "table", "Expected widget result from: " .. expr)
+  end
+  assert(exprCount >= 14, "Expected at least 14 inline widget expressions, got " .. exprCount)
+
+  -- Status bars delegate to widgets.bars when Dashboard library is present, and fall back cleanly when absent
+  local barsDelegated = zoho.statusBars("P9")
+  assert(barsDelegated.delegated == "bars" and #barsDelegated.rows == 3)
+  widgets = nil
+  local barsFallback = zoho.statusBars("P9")
+  assert(barsFallback.display == "block" and barsFallback.html:find("zoho-bars-row", 1, true))
+
+  -- Dashboard HTML includes Tasks by Status bars and chip-styled stopper tags
+  local dashHtml = zoho.renderDashboardHtml(snap, "")
+  assert(dashHtml:find("Tasks by Status", 1, true) and dashHtml:find("zoho-bars", 1, true))
+  assert(dashHtml:find("sb-chip", 1, true))
+end)
+
 print(string.format("\nAll %d Lua test suites passed.", passed))
