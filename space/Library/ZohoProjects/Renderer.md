@@ -165,6 +165,8 @@ html[data-sb-scheme="dark"] .zoho-tone-neutral, .sb-dark .zoho-tone-neutral { --
 zoho = zoho or {}
 zoho.modules = zoho.modules or {}
 zoho.modules.Renderer = true
+zoho.moduleVersions = zoho.moduleVersions or {}
+zoho.moduleVersions.Renderer = "2.1.0"
 
 local HTML_ESC = { ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;", ["'"] = "&#39;" }
 function zoho.escHtml(s)

@@ -5,8 +5,11 @@ Shared `zoho` namespace, compact JSON/storage helpers, and the interactive `Zoho
 ```space-lua
 -- priority: 90
 zoho = zoho or {}
+zoho.VERSION = "2.1.0"
 zoho.modules = zoho.modules or {}
 zoho.modules.Config = true
+zoho.moduleVersions = zoho.moduleVersions or {}
+zoho.moduleVersions.Config = "2.1.0"
 zoho._logs = zoho._logs or {}
 zoho.MAX_LOGS = 100
 

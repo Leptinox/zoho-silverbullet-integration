@@ -7,6 +7,8 @@ Builds the weekly project payload, POSTs it to a Power Automate **"When an HTTP 
 zoho = zoho or {}
 zoho.modules = zoho.modules or {}
 zoho.modules.Copilot = true
+zoho.moduleVersions = zoho.moduleVersions or {}
+zoho.moduleVersions.Copilot = "2.1.0"
 
 local function mapList(items, fn)
   local out = zoho.array()

@@ -156,11 +156,11 @@ local function test(name, fn)
 end
 
 -- 1. Commands registered
-test("registers all 6 SilverBullet v3 commands", function()
+test("registers all 7 SilverBullet v3 commands", function()
   local expected = {
     "Zoho: Configure", "Zoho: Link Project ID",
     "Zoho: Sync Current Project", "Zoho: Trigger Copilot Studio Agent", "Zoho: Clear Cache",
-    "Zoho: Diagnose",
+    "Zoho: Diagnose", "Zoho: Inspect Raw API",
   }
   for _, c in ipairs(expected) do assert(commands[c], "Missing command: " .. c) end
   assert(commands["Zoho: Create Customer Project"] == nil, "Removed command should not be registered")
@@ -381,6 +381,17 @@ test("logs errors to console and diagnoses loaded/missing modules", function()
   -- Restore
   zoho.fetchProjectBundle = origFetch
   zoho.modules.Api = true
+
+  -- Simulate stale module version mismatch (e.g. old Renderer.md left behind after partial update)
+  local origRendererVer = zoho.moduleVersions.Renderer
+  zoho.moduleVersions.Renderer = nil
+  notifications = {}
+  local staleReport = zoho.diagnose()
+  assert(#staleReport.staleModules == 1 and staleReport.staleModules[1] == "Renderer=legacy",
+    "Expected Renderer=legacy in staleModules")
+  assert(#notifications >= 1 and notifications[1].lvl == "error" and notifications[1].msg:find("version mismatch", 1, true),
+    "Expected version mismatch error notification")
+  zoho.moduleVersions.Renderer = origRendererVer
 end)
 
 -- 8. Pure-Lua JSON decode fallback works without js.window.JSON
@@ -925,6 +936,56 @@ test("extracts Zoho v3 task owners, milestone owners, and milestone progress (in
   assert(md:find("| Elena Mora |", 1, true), "Expected resolved owner in Markdown")
   assert(md:find("| Luis Vega | ${zoho.progress(75)} |", 1, true), "Expected rolled-up M2 milestone progress in Markdown")
   assert(md:find("| Elena Mora | ${zoho.progress(50)} |", 1, true), "Expected tasklist-rolled-up M3 milestone progress in Markdown")
+end)
+
+-- 15. Read-only raw API inspection command and module version reporting
+test("inspects raw Zoho v3 API responses and reports module versions", function()
+  store[zoho.KEYS.creds] = zoho.jsonEncode({
+    dataCenter = "in", clientId = "c", clientSecret = "s", refreshToken = "r", defaultPortalId = "60065064693",
+  })
+  store[zoho.KEYS.token] = zoho.jsonEncode({
+    accessToken = "live-tok", expiresAt = 9999999999, dc = "in", fingerprint = "c|in|1",
+  })
+  currentPage = "Customers/Avianca"
+  pages[currentPage] = '---\ncustomer: "Avianca"\nzoho_project_id: "358690000001022098"\nzoho_portal_id: "60065064693"\n---\n'
+
+  fetchQueue[#fetchQueue + 1] = function()
+    return { ok = true, status = 200, body = zoho.jsonEncode({
+      project = { id = "358690000001022098", name = "Avianca", owner = { name = "Dilan", email_id = "dilan@acme.com" }, completion_percentage = 60 },
+    }) }
+  end
+  fetchQueue[#fetchQueue + 1] = function()
+    return { ok = true, status = 200, body = zoho.jsonEncode({
+      milestones = { { id = "M1", name = "Stage 1", owner = { email_id = "ms@acme.com" }, completion_percentage = 0, task_count = { closed = 2, open = 2 } } },
+    }) }
+  end
+  fetchQueue[#fetchQueue + 1] = function()
+    return { ok = true, status = 200, body = zoho.jsonEncode({
+      tasks = { { id = "T1", name = "Deploy Agent", owners_and_work = { owners = { { first_name = "Juan", last_name = "G" } } }, completion_percentage = 50 } },
+    }) }
+  end
+  fetchQueue[#fetchQueue + 1] = function()
+    return { ok = false, status = 403, body = zoho.jsonEncode({ message = "Missing users scope" }) }
+  end
+  fetchQueue[#fetchQueue + 1] = function()
+    return { ok = true, status = 200, body = zoho.jsonEncode({ tasklists = { { id = "TL1", name = "Core", milestone = { id = "M1" } } } }) }
+  end
+
+  local report = assert(zoho.inspectCurrentPageRaw())
+  assert(report.version == zoho.VERSION)
+  assert(report.project.parsed.owner == "Dilan")
+  assert(report.milestones.sampleCount == 1)
+  assert(report.milestones.firstParsed.owner == "ms@acme.com", "Expected email_id owner extraction")
+  assert(report.milestones.firstParsed.percentComplete == 50, "Expected task_count fallback when completion_percentage is 0")
+  assert(report.tasks.firstParsed.assignee == "Juan G")
+  assert(report.usersProbe.ok == false and report.usersProbe.error:find("403", 1, true))
+  assert(report.tasklistsProbe.ok == true and report.tasklistsProbe.sampleCount == 1)
+
+  local sawLog = false
+  for _, entry in ipairs(consoleLogs) do
+    if entry.msg:find("Raw API inspection", 1, true) then sawLog = true end
+  end
+  assert(sawLog, "Expected Raw API inspection entry in browser console logs")
 end)
 
 print(string.format("\nAll %d Lua test suites passed.", passed))

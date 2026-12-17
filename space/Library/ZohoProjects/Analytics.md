@@ -7,6 +7,8 @@ Pure-Lua date math, weekly digest classification, stopper & health calculation, 
 zoho = zoho or {}
 zoho.modules = zoho.modules or {}
 zoho.modules.Analytics = true
+zoho.moduleVersions = zoho.moduleVersions or {}
+zoho.moduleVersions.Analytics = "2.1.0"
 
 zoho.BLOCK_START = "<!-- ZOHO:START -->"
 zoho.BLOCK_END = "<!-- ZOHO:END -->"

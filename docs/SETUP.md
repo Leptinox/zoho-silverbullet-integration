@@ -7,8 +7,9 @@
 3. Open the **Generate Code** tab on your Self Client:
    - **Scope:**
      ```
-     ZohoProjects.portals.READ,ZohoProjects.projects.READ,ZohoProjects.tasks.READ,ZohoProjects.milestones.READ,ZohoProjects.bugs.READ
+     ZohoProjects.portals.READ,ZohoProjects.projects.READ,ZohoProjects.tasks.READ,ZohoProjects.milestones.READ,ZohoProjects.bugs.READ,ZohoProjects.users.READ,ZohoProjects.tasklists.READ
      ```
+     *(The last two scopes—`users.READ` and `tasklists.READ`—are optional fallbacks used when Zoho returns ID-only owners or omits milestone percentages and tasks only reference tasklists.)*
    - **Time Duration:** `10 minutes`
    - **Scope Description:** `SilverBullet project sync`
 4. Click **Create** and copy the one-time **Grant Token**.
@@ -40,6 +41,8 @@ github:Leptinox/zoho-silverbullet-integration@main/space/Library/ZohoProjects.md
 - `space/Templates/CustomerProject.md` → `<your-space>/Templates/CustomerProject.md`
 
 Reload SilverBullet (`System: Reload` or refresh the browser tab).
+
+> **Updating cleanly:** Always update via **Library Manager** (use **Force Update** or **Remove** → **Install** if sub-files look stale—running `Share: Pull` only updates `Library/ZohoProjects.md` and skips the sub-modules in `files:`). After updating, run **`System: Reload`** and **`Zoho: Diagnose`** to verify every module reports the same version.
 
 Then open the Command Palette (`Cmd/Ctrl+K`) and run **`Zoho: Configure`**:
 - Enter your Zoho data center (`com`, `eu`, `in`, etc.), Client ID, Client Secret, Refresh Token, Default Portal ID, weekly window (`iso` Mon–Sun or `rolling7`), and your Power Automate HTTP trigger URL + optional `X-Webhook-Secret`.

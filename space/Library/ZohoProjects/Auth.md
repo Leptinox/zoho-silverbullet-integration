@@ -7,6 +7,8 @@ Refresh-token-only OAuth2 flow for Zoho Self Client. Caches 1-hour access tokens
 zoho = zoho or {}
 zoho.modules = zoho.modules or {}
 zoho.modules.Auth = true
+zoho.moduleVersions = zoho.moduleVersions or {}
+zoho.moduleVersions.Auth = "2.1.0"
 
 zoho.TOKEN_BUFFER_SECONDS = 300
 zoho.MAX_REFRESHES = 10
