@@ -17,7 +17,7 @@
     "metrics"
   ],
   "properties": {
-    "schemaVersion": { "type": "string", "enum": ["1.0"] },
+    "schemaVersion": { "type": "string", "enum": ["1.0", "1.1"] },
     "triggeredAt": { "type": "string" },
     "weekWindow": {
       "type": "object",
@@ -25,10 +25,15 @@
       "properties": {
         "start": { "type": "string" },
         "end": { "type": "string" },
-        "mode": { "type": "string", "enum": ["iso", "rolling7"] }
+        "mode": { "type": "string", "enum": ["iso", "rolling7"] },
+        "workWeek": { "type": "string" },
+        "nextWorkWeek": { "type": "string" },
+        "nextStart": { "type": "string" },
+        "nextEnd": { "type": "string" }
       }
     },
     "customer": { "type": "string" },
+    "customerLogoUrl": { "type": "string" },
     "pageName": { "type": "string" },
     "project": {
       "type": "object",
@@ -37,6 +42,8 @@
         "id": { "type": "string" },
         "portalId": { "type": "string" },
         "name": { "type": "string" },
+        "description": { "type": "string" },
+        "phase": { "type": "string" },
         "status": { "type": "string" },
         "health": { "type": "string", "enum": ["On Track", "At Risk", "Delayed"] },
         "percentComplete": { "type": "integer", "minimum": 0, "maximum": 100 },
@@ -61,10 +68,14 @@
               "description": { "type": "string" },
               "status": { "type": "string" },
               "priority": { "type": "string" },
+              "startDate": { "type": "string" },
               "dueDate": { "type": "string" },
               "completedAt": { "type": "string" },
               "assignee": { "type": "string" },
+              "ownerSide": { "type": "string" },
               "milestone": { "type": "string" },
+              "tasklist": { "type": "string" },
+              "tags": { "type": "array", "items": { "type": "string" } },
               "url": { "type": "string" }
             }
           }
@@ -78,6 +89,7 @@
               "id": { "type": "string" },
               "name": { "type": "string" },
               "status": { "type": "string" },
+              "startDate": { "type": "string" },
               "dueDate": { "type": "string" },
               "completedAt": { "type": "string" },
               "percentComplete": { "type": "integer", "minimum": 0, "maximum": 100 },
@@ -106,10 +118,15 @@
         "properties": {
           "id": { "type": "string" },
           "title": { "type": "string" },
+          "description": { "type": "string" },
           "severity": { "type": "string" },
           "status": { "type": "string" },
           "dueDate": { "type": "string" },
           "createdDate": { "type": "string" },
+          "milestone": { "type": "string" },
+          "module": { "type": "string" },
+          "taskName": { "type": "string" },
+          "tags": { "type": "array", "items": { "type": "string" } },
           "url": { "type": "string" }
         }
       }
@@ -121,6 +138,65 @@
         "completed": { "type": "array", "items": { "type": "object" } },
         "upcoming": { "type": "array", "items": { "type": "object" } },
         "delayed": { "type": "array", "items": { "type": "object" } }
+      }
+    },
+    "workloads": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "percentComplete", "tasksTotal", "tasksCompleted", "tasksPending", "tasks", "completedTasks", "pendingTasks", "issues"],
+        "properties": {
+          "name": { "type": "string" },
+          "percentComplete": { "type": "integer", "minimum": 0, "maximum": 100 },
+          "tasksTotal": { "type": "integer", "minimum": 0 },
+          "tasksCompleted": { "type": "integer", "minimum": 0 },
+          "tasksPending": { "type": "integer", "minimum": 0 },
+          "tasks": { "type": "array", "items": { "type": "string" } },
+          "completedTasks": { "type": "array", "items": { "type": "string" } },
+          "pendingTasks": { "type": "array", "items": { "type": "string" } },
+          "issues": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id", "title", "description", "severity", "status"],
+              "properties": {
+                "id": { "type": "string" },
+                "title": { "type": "string" },
+                "description": { "type": "string" },
+                "severity": { "type": "string" },
+                "status": { "type": "string" },
+                "taskName": { "type": "string" },
+                "url": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "nextWeekTasks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "workload", "status", "startDate", "dueDate"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "workload": { "type": "string" },
+          "status": { "type": "string" },
+          "startDate": { "type": "string" },
+          "dueDate": { "type": "string" },
+          "assignee": { "type": "string" },
+          "ownerSide": { "type": "string" },
+          "url": { "type": "string" }
+        }
+      }
+    },
+    "pendingActivities": {
+      "type": "object",
+      "required": ["synergy", "customer"],
+      "properties": {
+        "synergy": { "type": "array", "items": { "type": "object" } },
+        "customer": { "type": "array", "items": { "type": "object" } }
       }
     },
     "metrics": {

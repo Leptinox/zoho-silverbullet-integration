@@ -3,6 +3,8 @@ tags:
   - customer-project
   - zoho-project
 customer: "Customer Name"
+customer_logo_url: ""
+phase: ""
 status: ""
 zoho_project_id: ""
 zoho_portal_id: ""

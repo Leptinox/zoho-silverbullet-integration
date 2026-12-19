@@ -988,4 +988,92 @@ test("inspects raw Zoho v3 API responses and reports module versions", function(
   assert(sawLog, "Expected Raw API inspection entry in browser console logs")
 end)
 
+-- 16. Strategy A: ISO Work Week, Workloads, Next-Week Tasks, Owner-Side Classification, and Schema 1.1 Payload
+test("computes ISO work weeks, workloads with task issues, next-week tasks, and Synergy vs Customer split", function()
+  local tue = zoho.parseDate("2026-12-15") -- ISO WW 51
+  local win = zoho.weekWindow("iso", tue)
+  assert(win.workWeek == "WW 51", "Expected WW 51, got " .. tostring(win.workWeek))
+  assert(win.nextWorkWeek == "WW 52", "Expected WW 52, got " .. tostring(win.nextWorkWeek))
+  assert(win.nextStart == "2026-12-21" and win.nextEnd == "2026-12-27")
+
+  -- Year rollover check: 2026-12-29 is ISO WW 53, +7d (2027-01-05) is ISO WW 01
+  local dec29 = zoho.parseDate("2026-12-29")
+  local rollWin = zoho.weekWindow("iso", dec29)
+  assert(rollWin.workWeek == "WW 53" and rollWin.nextWorkWeek == "WW 01",
+    string.format("Expected WW 53 -> WW 01, got %s -> %s", tostring(rollWin.workWeek), tostring(rollWin.nextWorkWeek)))
+
+  local bundle = {
+    project = {
+      id = "P-900", portalId = "PORT-9", name = "Contoso Security",
+      description = "Deploy Defender, Entra ID, and Purview.", status = "Active", percentComplete = 50,
+    },
+    milestones = {
+      { id = "M1", name = "Milestone 1 - Cybersecurity | Defender for Endpoint", status = "Open", completed = false, startDate = "2026-12-01", dueDate = "2026-12-30", percentComplete = 0 },
+      { id = "M2", name = "Data Security - Purview | IRM", status = "Open", completed = false, startDate = "2026-12-10", dueDate = "2027-01-15", percentComplete = 0 },
+    },
+    tasks = {
+      {
+        id = "T1", name = "Onboard pilot devices", status = "Closed", completed = true,
+        startDate = "2026-12-08", dueDate = "2026-12-15", completedAt = "2026-12-15T10:00:00Z",
+        assignee = "Juan G", assigneeEmail = "juan@synergyadvisors.biz",
+        milestone = "Milestone 1 - Cybersecurity | Defender for Endpoint", milestoneId = "M1", tags = zoho.array(),
+      },
+      {
+        id = "T2", name = "Approve firewall exceptions", status = "Waiting on Customer", completed = false,
+        startDate = "2026-12-16", dueDate = "2026-12-23",
+        assignee = "Alex Client", assigneeEmail = "alex@contoso.com", isClientAssignee = true,
+        milestone = "Milestone 1 - Cybersecurity | Defender for Endpoint", milestoneId = "M1", tags = zoho.array(),
+      },
+      {
+        id = "T3", name = "Configure DLP policies", status = "In Progress", completed = false,
+        startDate = "2026-12-22", dueDate = "2026-12-26", percentComplete = 30,
+        assignee = "Maria S", assigneeEmail = "maria@synergyadvisors.biz",
+        milestone = "Data Security - Purview | IRM", milestoneId = "M2", tags = zoho.array(),
+      },
+      {
+        id = "T4", name = "Provide sensitivity label taxonomy", status = "Open", completed = false,
+        startDate = "2027-01-05", dueDate = "2027-01-10",
+        assignee = "Juan G", assigneeEmail = "juan@synergyadvisors.biz",
+        milestone = "Data Security - Purview | IRM", milestoneId = "M2", tags = zoho.array({ "Customer" }),
+      },
+    },
+    issues = {
+      {
+        id = "B1", title = "Proxy blocks MDE telemetry", description = "Corporate proxy drops *.endpoint.security.microsoft.com",
+        severity = "High", status = "Open", isOpen = true,
+        taskId = "T2", taskName = "Approve firewall exceptions", milestoneId = "M1",
+      },
+    },
+  }
+
+  local settings = zoho.getSettings()
+  settings.internalDomains = { "synergyadvisors.biz" }
+  local snap = zoho.buildSnapshot(bundle, {
+    nowDay = tue, customer = "Contoso", customerLogoUrl = "https://cdn.example.com/contoso.png",
+    phase = "Phase 2 - Deployment", settings = settings,
+  })
+
+  assert(#snap.workloads == 2, "Expected 2 workloads")
+  local wl1, wl2 = snap.workloads[1], snap.workloads[2]
+  assert(wl1.name == "Milestone 1 - Cybersecurity | Defender for Endpoint")
+  assert(wl1.percentComplete == 50 and #wl1.tasks == 2 and #wl1.completedTasks == 1 and #wl1.pendingTasks == 1)
+  assert(#wl1.issues == 1 and wl1.issues[1].description:find("Corporate proxy", 1, true), "Expected issue description attached to workload 1")
+  assert(wl2.percentComplete == 0 and #wl2.pendingTasks == 2)
+
+  -- Pending split: T2 (Waiting on Customer / client) and T4 (Customer tag) -> customer; T3 -> synergy
+  assert(#snap.pendingActivities.customer == 2, "Expected 2 customer pending items, got " .. #snap.pendingActivities.customer)
+  assert(#snap.pendingActivities.synergy == 1 and snap.pendingActivities.synergy[1].id == "T3")
+
+  -- Next week tasks: T2 (due 12-23) and T3 (starts 12-22, In Progress); T4 is in Jan so excluded
+  assert(#snap.nextWeekTasks == 2, "Expected 2 next-week tasks, got " .. #snap.nextWeekTasks)
+
+  local payload = zoho.buildCopilotPayload(snap, { now = 1797357600 })
+  assert(payload.schemaVersion == "1.1")
+  assert(payload.weekWindow.workWeek == "WW 51" and payload.weekWindow.nextWorkWeek == "WW 52")
+  assert(payload.project.phase == "Phase 2 - Deployment")
+  assert(payload.customerLogoUrl == "https://cdn.example.com/contoso.png")
+  assert(#payload.workloads == 2 and #payload.nextWeekTasks == 2)
+  assert(#payload.pendingActivities.customer == 2 and #payload.pendingActivities.synergy == 1)
+end)
+
 print(string.format("\nAll %d Lua test suites passed.", passed))

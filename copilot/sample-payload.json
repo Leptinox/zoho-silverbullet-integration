@@ -1,13 +1,24 @@
 {
-  "schemaVersion": "1.0",
+  "schemaVersion": "1.1",
   "triggeredAt": "2026-12-15T18:00:00Z",
-  "weekWindow": { "start": "2026-12-14", "end": "2026-12-20", "mode": "iso" },
+  "weekWindow": {
+    "start": "2026-12-14",
+    "end": "2026-12-20",
+    "mode": "iso",
+    "workWeek": "WW 51",
+    "nextWorkWeek": "WW 52",
+    "nextStart": "2026-12-21",
+    "nextEnd": "2026-12-27"
+  },
   "customer": "Acme Corp",
+  "customerLogoUrl": "",
   "pageName": "Customers/Acme Corp",
   "project": {
     "id": "12345600000012345",
     "portalId": "987654",
     "name": "Acme Website Revamp",
+    "description": "End-to-end Microsoft 365 security and identity modernization.",
+    "phase": "Deployment & Hardening",
     "status": "Active",
     "health": "Delayed",
     "percentComplete": 62,
@@ -24,10 +35,14 @@
         "description": "Deliver desktop and mobile Figma wireframes for stakeholder sign-off.",
         "status": "Closed",
         "priority": "High",
+        "startDate": "2026-12-08",
         "dueDate": "2026-12-15",
         "completedAt": "2026-12-15T09:12:00Z",
         "assignee": "Maya Chen",
+        "ownerSide": "synergy",
         "milestone": "Design Sign-off",
+        "tasklist": "Entra ID",
+        "tags": [],
         "url": "https://projects.zoho.com/portal/acmecorp#zp/projects/12345600000012345/tasks/T-101"
       }
     ],
@@ -80,10 +95,15 @@
     {
       "id": "B-44",
       "title": "Checkout total rounds incorrectly for GBP",
+      "description": "Rounding drift of 0.01 GBP when applying multi-currency tax rules.",
       "severity": "High",
       "status": "Open",
       "dueDate": "2026-12-19",
       "createdDate": "2026-12-11",
+      "milestone": "Security Review",
+      "module": "Entra ID",
+      "taskName": "Connect SAML identity provider",
+      "tags": [],
       "url": "https://projects.zoho.com/portal/acmecorp#zp/projects/12345600000012345/bugs/B-44"
     }
   ],
@@ -122,6 +142,70 @@
         "percentComplete": 25,
         "owner": "Priya Nair",
         "url": "https://projects.zoho.com/portal/acmecorp#zp/projects/12345600000012345/milestones/M-11"
+      }
+    ]
+  },
+  "workloads": [
+    {
+      "name": "Security Review",
+      "percentComplete": 25,
+      "tasksTotal": 2,
+      "tasksCompleted": 1,
+      "tasksPending": 1,
+      "tasks": ["Baseline Conditional Access", "Connect SAML identity provider"],
+      "completedTasks": ["Baseline Conditional Access"],
+      "pendingTasks": ["Connect SAML identity provider"],
+      "issues": [
+        {
+          "id": "B-44",
+          "title": "Checkout total rounds incorrectly for GBP",
+          "description": "Rounding drift of 0.01 GBP when applying multi-currency tax rules.",
+          "severity": "High",
+          "status": "Open",
+          "taskName": "Connect SAML identity provider",
+          "url": "https://projects.zoho.com/portal/acmecorp#zp/projects/12345600000012345/bugs/B-44"
+        }
+      ]
+    }
+  ],
+  "nextWeekTasks": [
+    {
+      "id": "T-120",
+      "name": "Deploy Defender for Endpoint onboarding package",
+      "workload": "Content Migration",
+      "status": "In Progress",
+      "startDate": "2026-12-21",
+      "dueDate": "2026-12-24",
+      "assignee": "Ibrahim Yusuf",
+      "ownerSide": "synergy",
+      "url": "https://projects.zoho.com/portal/acmecorp#zp/projects/12345600000012345/tasks/T-120"
+    }
+  ],
+  "pendingActivities": {
+    "synergy": [
+      {
+        "id": "T-120",
+        "name": "Deploy Defender for Endpoint onboarding package",
+        "workload": "Content Migration",
+        "status": "In Progress",
+        "dueDate": "2026-12-24",
+        "assignee": "Ibrahim Yusuf",
+        "ownerSide": "synergy",
+        "tags": [],
+        "url": "https://projects.zoho.com/portal/acmecorp#zp/projects/12345600000012345/tasks/T-120"
+      }
+    ],
+    "customer": [
+      {
+        "id": "T-089",
+        "name": "Connect SAML identity provider",
+        "workload": "Security Review",
+        "status": "Waiting on Customer",
+        "dueDate": "2026-12-19",
+        "assignee": "Priya Nair",
+        "ownerSide": "customer",
+        "tags": ["Customer"],
+        "url": "https://projects.zoho.com/portal/acmecorp#zp/projects/12345600000012345/tasks/T-089"
       }
     ]
   },

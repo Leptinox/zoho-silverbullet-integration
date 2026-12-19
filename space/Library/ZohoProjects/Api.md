@@ -7,6 +7,8 @@ Paginated Zoho Projects v3 client using SilverBullet v3's `net.proxyFetch`, with
 zoho = zoho or {}
 zoho.modules = zoho.modules or {}
 zoho.modules.Api = true
+zoho.moduleVersions = zoho.moduleVersions or {}
+zoho.moduleVersions.Api = "2.2.0"
 
 local function apiBase(dc)
   return "https://projectsapi.zoho." .. (zoho.normalizeDc(dc) or "com") .. "/api/v3"
@@ -157,7 +159,7 @@ local function label(v)
       v.display_name, v.displayName, v.displayname,
       v.name, v.title, v.value, v.display_value,
       fullNameFromParts(v),
-      v.user_name, v.username, v.email
+      v.user_name, v.username, v.email, v.email_id
     ) or ""
   end
   return zoho.trim(v)
@@ -314,6 +316,114 @@ local function entityId(v)
   return zoho.trim(v)
 end
 
+local function extractTags(rawTags)
+  local out = zoho.array()
+  if type(rawTags) ~= "table" then
+    local s = zoho.trim(rawTags)
+    if s ~= "" then out[#out + 1] = s end
+    return out
+  end
+  local seen = {}
+  local count = zoho.len(rawTags)
+  for i = 1, count do
+    local item = rawTags[i]
+    local name = type(item) == "table"
+      and (zoho.firstNonBlank(item.name, item.tag_name, item.value, item.label) or "")
+      or zoho.trim(item)
+    if name ~= "" and not seen[name] then
+      seen[name] = true
+      out[#out + 1] = name
+    end
+  end
+  return out
+end
+
+local function extractCustomFields(rawCf)
+  local out = {}
+  if type(rawCf) ~= "table" then return out end
+  if zoho.isArray(rawCf) then
+    for i = 1, zoho.len(rawCf) do
+      local item = rawCf[i]
+      if type(item) == "table" then
+        local k = zoho.firstNonBlank(item.label_name, item.column_name, item.name, item.field_name)
+        local v = type(item.value) == "table" and label(item.value) or zoho.trim(item.value)
+        if k and v ~= "" then out[tostring(k)] = v end
+      end
+    end
+  else
+    for k, v in pairs(rawCf) do
+      local val = type(v) == "table" and label(v) or zoho.trim(v)
+      if val ~= "" then out[tostring(k)] = val end
+    end
+  end
+  return out
+end
+
+local function userIsClientObj(u)
+  if type(u) ~= "table" then return false end
+  if u.is_client_user == true or u.is_client_user == "true" or u.is_client == true then return true end
+  local role = zoho.trim(label(u.role) ~= "" and label(u.role) or u.role_name):lower()
+  if role:find("client", 1, true) or role:find("customer", 1, true) then return true end
+  if u.client_company ~= nil and zoho.trim(label(u.client_company)) ~= "" then return true end
+  return false
+end
+
+local function extractOwnerMeta(userMetaMap, ...)
+  local emails, seenEmail = {}, {}
+  local isClient = false
+  local function inspectOne(v)
+    if type(v) == "table" then
+      local em = zoho.firstNonBlank(v.email, v.email_id, v.mail)
+      if em and not seenEmail[em] then
+        seenEmail[em] = true
+        emails[#emails + 1] = tostring(em)
+      end
+      if userIsClientObj(v) then isClient = true end
+      local uid = userIdOf(v)
+      if uid and userMetaMap and userMetaMap[uid] then
+        local m = userMetaMap[uid]
+        if m.email and m.email ~= "" and not seenEmail[m.email] then
+          seenEmail[m.email] = true
+          emails[#emails + 1] = m.email
+        end
+        if m.isClient then isClient = true end
+      end
+    else
+      local s = zoho.trim(v)
+      if s ~= "" then
+        if s:find("@", 1, true) and not seenEmail[s] then
+          seenEmail[s] = true
+          emails[#emails + 1] = s
+        elseif isNumericId(s) and userMetaMap and userMetaMap[s] then
+          local m = userMetaMap[s]
+          if m.email and m.email ~= "" and not seenEmail[m.email] then
+            seenEmail[m.email] = true
+            emails[#emails + 1] = m.email
+          end
+          if m.isClient then isClient = true end
+        end
+      end
+    end
+  end
+
+  for i = 1, select("#", ...) do
+    local v = select(i, ...)
+    if v ~= nil then
+      if type(v) == "table" then
+        local list = extractOwnerList(v)
+        if list and zoho.isArray(list) then
+          for j = 1, zoho.len(list) do inspectOne(list[j]) end
+        else
+          inspectOne(v)
+        end
+      else
+        inspectOne(v)
+      end
+    end
+  end
+  return table.concat(emails, ", "), isClient
+end
+
 local function statusInfo(raw)
   local st = raw.status
   local name = label(st)
@@ -337,6 +447,7 @@ local function normProject(raw, dc, portalId, projectId, portalSlug, userMap)
     id = tostring(p.id_string or p.id or projectId),
     portalId = tostring(portalId),
     name = zoho.firstNonBlank(p.name, "Project " .. tostring(projectId)),
+    description = zoho.cleanDescription(p.description or p.overview or ""),
     status = status,
     percentComplete = parsePercent(
       p.percent_complete, p.completion_percentage, p.completed_percentage,
@@ -363,13 +474,17 @@ local function normMilestone(raw, dc, portalId, projectId, portalSlug, userMap)
     raw.completion_percentage, raw.completed_percentage, raw.percent_complete,
     raw.percentage_completion, raw.percentage, raw.percent, raw.progress, raw.completed_percent
   )
-  if pct == nil then pct = percentFromCounts(raw) end
+  if pct == nil or (pct == 0 and not closed) then
+    local fromCounts = percentFromCounts(raw)
+    if fromCounts ~= nil then pct = fromCounts end
+  end
   if pct == nil then pct = closed and 100 or 0 end
   return {
     id = id,
     name = zoho.firstNonBlank(raw.name, "Milestone " .. id),
     status = status,
     completed = closed,
+    startDate = zoho.trim(raw.start_date),
     dueDate = zoho.trim(raw.end_date or raw.due_date),
     completedAt = zoho.trim(raw.completed_on or raw.completed_time or (closed and raw.last_updated_time or "")),
     percentComplete = pct,
@@ -416,7 +531,7 @@ function zoho.cleanDescription(v)
   return table.concat(lines, "\n")
 end
 
-local function normTask(raw, dc, portalId, projectId, portalSlug, userMap)
+local function normTask(raw, dc, portalId, projectId, portalSlug, userMap, userMetaMap)
   local id = tostring(raw.id_string or raw.id or "")
   local status, closed = statusInfo(raw)
   local pct = parsePercent(
@@ -440,6 +555,21 @@ local function normTask(raw, dc, portalId, projectId, portalSlug, userMap)
     entityId(raw.tasklist),
     zoho.trim(raw.tasklist_id)
   ) or ""
+  local tasklistName = label(raw.tasklist)
+  local ownerEmail, isClientAssignee = extractOwnerMeta(
+    userMetaMap,
+    type(raw.owners_and_work) == "table" and raw.owners_and_work.owners or nil,
+    raw.owners_and_work,
+    raw.owners,
+    type(raw.details) == "table" and raw.details.owners or nil,
+    raw.assignee,
+    raw.assignees,
+    raw.owner,
+    raw.owner_name,
+    raw.person_responsible,
+    raw.owner_zpuid,
+    raw.owner_id
+  )
   return {
     id = id,
     name = zoho.firstNonBlank(raw.name, "Task " .. id),
@@ -447,6 +577,7 @@ local function normTask(raw, dc, portalId, projectId, portalSlug, userMap)
     status = status,
     completed = closed or pct >= 100,
     priority = zoho.firstNonBlank(label(raw.priority), "None"),
+    startDate = zoho.trim(raw.start_date),
     dueDate = zoho.trim(raw.end_date or raw.due_date),
     completedAt = zoho.trim(raw.completed_time or raw.completed_on or (closed and raw.last_updated_time or "")),
     percentComplete = pct,
@@ -464,9 +595,14 @@ local function normTask(raw, dc, portalId, projectId, portalSlug, userMap)
       raw.owner_zpuid,
       raw.owner_id
     ),
+    assigneeEmail = ownerEmail,
+    isClientAssignee = isClientAssignee,
     milestone = label(msObj or raw.tasklist),
     milestoneId = milestoneId,
+    tasklist = tasklistName,
     tasklistId = tasklistId,
+    tags = extractTags(raw.tags),
+    customFields = extractCustomFields(raw.custom_fields or raw.customFields),
     url = pickWebUrl(raw.web_url, webUrl(dc, slug, projectId, "tasks/" .. id)),
   }
 end
@@ -475,9 +611,13 @@ local function normIssue(raw, dc, portalId, projectId, portalSlug, userMap)
   local id = tostring(raw.id_string or raw.id or "")
   local status, closed = statusInfo(raw)
   local slug = zoho.firstNonBlank(portalSlug, portalId)
+  local rawDesc = raw.description or raw.desc or (type(raw.details) == "table" and raw.details.description) or ""
+  local msObj = raw.milestone or raw.associated_milestone or raw.phase
+  local taskObj = raw.task or raw.associated_task
   return {
     id = id,
     title = zoho.firstNonBlank(raw.title, raw.name, "Issue " .. id),
+    description = zoho.cleanDescription(rawDesc),
     severity = zoho.firstNonBlank(label(raw.severity), "Normal"),
     status = status,
     isOpen = not closed,
@@ -489,6 +629,17 @@ local function normIssue(raw, dc, portalId, projectId, portalSlug, userMap)
       type(raw.owners_and_work) == "table" and raw.owners_and_work.owners or nil,
       raw.owner, raw.owner_name, raw.assignee_zpuid, raw.assignee_id
     ),
+    milestone = label(msObj),
+    milestoneId = zoho.firstNonBlank(
+      entityId(raw.milestone), entityId(raw.associated_milestone), entityId(raw.phase),
+      zoho.trim(raw.milestone_id), zoho.trim(raw.associated_milestone_id)
+    ) or "",
+    module = label(raw.module),
+    taskId = zoho.firstNonBlank(
+      entityId(raw.task), entityId(raw.associated_task), zoho.trim(raw.task_id)
+    ) or "",
+    taskName = label(taskObj),
+    tags = extractTags(raw.tags),
     url = pickWebUrl(raw.web_url, webUrl(dc, slug, projectId, "bugs/" .. id)),
   }
 end
@@ -572,19 +723,23 @@ function zoho.resolvePortalSlug(portalId, opts, rawProj)
 end
 
 local function buildUserMap(rawUsers)
-  local map = {}
+  local map, meta = {}, {}
   for _, u in ipairs(rawUsers or {}) do
     if type(u) == "table" then
       local name = label(u)
-      if name ~= "" then
-        for _, k in ipairs({ "zpuid", "zuid", "id_string", "id", "user_id" }) do
-          local id = u[k]
-          if id ~= nil and zoho.trim(id) ~= "" then map[tostring(id)] = name end
+      local em = zoho.firstNonBlank(u.email, u.email_id, u.mail) or ""
+      local isClient = userIsClientObj(u)
+      for _, k in ipairs({ "zpuid", "zuid", "id_string", "id", "user_id" }) do
+        local id = u[k]
+        if id ~= nil and zoho.trim(id) ~= "" then
+          local sid = tostring(id)
+          if name ~= "" then map[sid] = name end
+          meta[sid] = { name = name, email = tostring(em), isClient = isClient }
         end
       end
     end
   end
-  return map
+  return map, meta
 end
 
 local function needsUserLookup(rawProj, rawMs, rawTasks, rawIssues)
@@ -626,9 +781,12 @@ end
 
 local function applyMilestoneTaskProgress(milestones, tasks, tasklistToMs)
   if #milestones == 0 or #tasks == 0 then return end
-  local byId, byName, nameCount = {}, {}, {}
+  local byId, byName, nameCount, nameById = {}, {}, {}, {}
   for _, m in ipairs(milestones) do
-    if m.id ~= "" then byId[m.id] = { sum = 0, count = 0 } end
+    if m.id ~= "" then
+      byId[m.id] = { sum = 0, count = 0 }
+      nameById[m.id] = m.name
+    end
     local key = zoho.trim(m.name):lower()
     if key ~= "" then
       nameCount[key] = (nameCount[key] or 0) + 1
@@ -641,6 +799,10 @@ local function applyMilestoneTaskProgress(milestones, tasks, tasklistToMs)
     local msId = t.milestoneId or ""
     if msId == "" and tasklistToMs and t.tasklistId and t.tasklistId ~= "" then
       msId = tasklistToMs[t.tasklistId] or ""
+      if msId ~= "" then t.milestoneId = msId end
+    end
+    if msId ~= "" and nameById[msId] and (zoho.isBlank(t.milestone) or t.milestone == t.tasklist) then
+      t.milestone = nameById[msId]
     end
     if msId ~= "" and byId[msId] then
       byId[msId].sum = byId[msId].sum + tPct
@@ -688,11 +850,11 @@ function zoho.fetchProjectBundle(projectId, portalId, opts)
     warnings[#warnings + 1] = warnMsg
   end
 
-  local userMap = nil
+  local userMap, userMetaMap = nil, nil
   if needsUserLookup(rawProj, rawMs, rawTasks, rawIssues) then
     local rawUsers, errUsers = zoho.fetchAll(base .. "/users", { "users" }, opts)
     if rawUsers then
-      userMap = buildUserMap(rawUsers)
+      userMap, userMetaMap = buildUserMap(rawUsers)
     elseif errUsers then
       zoho.log("warn", "Could not fetch project users for owner resolution", { err = errUsers })
     end
@@ -702,7 +864,7 @@ function zoho.fetchProjectBundle(projectId, portalId, opts)
 
   local milestones, tasks, issues = zoho.array(), zoho.array(), zoho.array()
   for _, m in ipairs(rawMs) do milestones[#milestones + 1] = normMilestone(m, dc, portalId, projectId, portalSlug, userMap) end
-  for _, t in ipairs(rawTasks) do tasks[#tasks + 1] = normTask(t, dc, portalId, projectId, portalSlug, userMap) end
+  for _, t in ipairs(rawTasks) do tasks[#tasks + 1] = normTask(t, dc, portalId, projectId, portalSlug, userMap, userMetaMap) end
   for _, b in ipairs(rawIssues) do issues[#issues + 1] = normIssue(b, dc, portalId, projectId, portalSlug, userMap) end
 
   -- If any open milestone still has 0% progress and tasks only reference tasklists (no milestoneId),
@@ -755,5 +917,115 @@ function zoho.fetchProjectBundle(projectId, portalId, opts)
     issues = issues,
     warnings = warnings,
   }
+end
+
+local function sortedKeys(tbl)
+  local keys = zoho.array()
+  if type(tbl) ~= "table" then return keys end
+  for k in pairs(tbl) do keys[#keys + 1] = tostring(k) end
+  table.sort(keys)
+  return keys
+end
+
+local function pickFields(tbl, fields)
+  local out = {}
+  if type(tbl) ~= "table" then return out end
+  for _, k in ipairs(fields) do
+    if tbl[k] ~= nil then out[k] = tbl[k] end
+  end
+  return out
+end
+
+-- Read-only live inspection helper: fetches one page of raw Zoho v3 responses and
+-- logs exact keys + owner/progress sub-objects alongside parsed output for debugging.
+function zoho.inspectProjectRaw(projectId, portalId, opts)
+  opts = opts or {}
+  local dc = zoho.getSettings().dataCenter
+  local base = string.format("/portal/%s/projects/%s", zoho.urlEncode(portalId), zoho.urlEncode(projectId))
+
+  local rawProj, errProj = zoho.apiGet(base, nil, opts)
+  if not rawProj then return nil, errProj end
+
+  local rawMsBody, errMs = zoho.apiGet(base .. "/milestones", { page = 1, per_page = 5 }, opts)
+  local rawTaskBody, errTasks = zoho.apiGet(base .. "/tasks", { page = 1, per_page = 5 }, opts)
+  local rawUsersBody, errUsers = zoho.apiGet(base .. "/users", { page = 1, per_page = 5 }, opts)
+  local rawTlBody, errTl = zoho.apiGet(base .. "/tasklists", { page = 1, per_page = 5 }, opts)
+
+  local projObj = (type(rawProj.project) == "table" and rawProj.project)
+    or (type(rawProj.projects) == "table" and rawProj.projects[1]) or rawProj
+  local msList = rawMsBody and extractList(rawMsBody, { "milestones", "phases" }) or {}
+  local taskList = rawTaskBody and extractList(rawTaskBody, { "tasks" }) or {}
+  local userList = rawUsersBody and extractList(rawUsersBody, { "users" }) or {}
+  local tlList = rawTlBody and extractList(rawTlBody, { "tasklists" }) or {}
+  local userMap, userMetaMap = nil, nil
+  if zoho.len(userList) > 0 then userMap, userMetaMap = buildUserMap(userList) end
+
+  local firstMs = msList[1]
+  local firstTask = taskList[1]
+  local firstTl = tlList[1]
+
+  local report = {
+    version = zoho.VERSION or "unknown",
+    moduleVersions = zoho.moduleVersions or {},
+    dc = dc,
+    portalId = tostring(portalId),
+    projectId = tostring(projectId),
+    project = {
+      keys = sortedKeys(projObj),
+      ownerProgressFields = pickFields(projObj, {
+        "owner", "owner_name", "owner_zpuid", "owner_id",
+        "completion_percentage", "completed_percentage", "percent_complete",
+        "percentage", "task_count", "tasks_count",
+      }),
+      parsed = normProject(rawProj, dc, portalId, projectId, portalId, userMap),
+    },
+    milestones = {
+      error = errMs,
+      topKeys = sortedKeys(rawMsBody),
+      sampleCount = zoho.len(msList),
+      firstKeys = sortedKeys(firstMs),
+      firstOwnerProgressFields = pickFields(firstMs, {
+        "id", "id_string", "name", "status", "flag", "is_completed", "completed",
+        "owner", "owner_name", "owners", "owners_and_work", "owner_info", "owner_details",
+        "phase_owner", "milestone_owner", "assignee", "assigned_to", "responsible_person",
+        "owner_zpuid", "owner_id",
+        "completion_percentage", "completed_percentage", "percent_complete",
+        "percentage_completion", "percentage", "percent", "progress",
+        "task_count", "tasks_count", "closed_tasks_count", "open_tasks_count", "total_tasks_count",
+      }),
+      firstParsed = type(firstMs) == "table" and normMilestone(firstMs, dc, portalId, projectId, portalId, userMap) or nil,
+    },
+    tasks = {
+      error = errTasks,
+      topKeys = sortedKeys(rawTaskBody),
+      sampleCount = zoho.len(taskList),
+      firstKeys = sortedKeys(firstTask),
+      firstOwnerProgressFields = pickFields(firstTask, {
+        "id", "id_string", "name", "status", "completed", "is_completed",
+        "owners_and_work", "owners", "task_owners", "details", "assignee", "assignees",
+        "assignee_name", "assigned_to", "owner", "owner_name", "owner_info", "owner_details",
+        "users", "person_responsible", "responsible", "owner_zpuid", "owner_id",
+        "completion_percentage", "completed_percentage", "percent_complete", "percentage",
+        "milestone", "milestone_id", "phase", "phase_id", "tasklist", "tasklist_id",
+      }),
+      firstParsed = type(firstTask) == "table" and normTask(firstTask, dc, portalId, projectId, portalId, userMap, userMetaMap) or nil,
+    },
+    usersProbe = {
+      ok = rawUsersBody ~= nil,
+      error = errUsers,
+      sampleCount = zoho.len(userList),
+      firstKeys = sortedKeys(userList[1]),
+    },
+    tasklistsProbe = {
+      ok = rawTlBody ~= nil,
+      error = errTl,
+      sampleCount = zoho.len(tlList),
+      firstKeys = sortedKeys(firstTl),
+      firstLinkFields = pickFields(firstTl, { "id", "id_string", "name", "milestone", "milestone_id", "phase", "phase_id" }),
+    },
+  }
+
+  zoho.log("info", "Raw API inspection", report)
+  return report
 end
 ```

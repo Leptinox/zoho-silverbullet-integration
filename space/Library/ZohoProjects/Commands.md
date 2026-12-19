@@ -8,7 +8,7 @@ zoho = zoho or {}
 zoho.modules = zoho.modules or {}
 zoho.modules.Commands = true
 zoho.moduleVersions = zoho.moduleVersions or {}
-zoho.moduleVersions.Commands = "2.1.0"
+zoho.moduleVersions.Commands = "2.2.0"
 
 function zoho.readPageText(pageName)
   if type(editor) == "table" and type(editor.getCurrentPage) == "function" then
@@ -107,6 +107,8 @@ function zoho.syncCurrentPage(opts)
 
   local snap = zoho.buildSnapshot(bundle, {
     customer = zoho.firstNonBlank(opts.customer, fm.customer),
+    customerLogoUrl = zoho.firstNonBlank(opts.customerLogoUrl, fm.customer_logo_url),
+    phase = zoho.firstNonBlank(opts.phase, fm.phase),
     pageName = pageName,
     manualNotes = zoho.extractStoppersNotes(text),
     windowMode = opts.windowMode or settings.windowMode,

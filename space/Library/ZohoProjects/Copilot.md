@@ -8,7 +8,13 @@ zoho = zoho or {}
 zoho.modules = zoho.modules or {}
 zoho.modules.Copilot = true
 zoho.moduleVersions = zoho.moduleVersions or {}
-zoho.moduleVersions.Copilot = "2.1.0"
+zoho.moduleVersions.Copilot = "2.2.0"
+
+local function mapStrings(items)
+  local out = zoho.array()
+  for i = 1, zoho.len(items) do out[#out + 1] = tostring(items[i] or "") end
+  return out
+end
 
 local function mapList(items, fn)
   local out = zoho.array()
@@ -20,8 +26,11 @@ local function mapTask(t)
   return {
     id = tostring(t.id or ""), name = tostring(t.name or ""), description = tostring(t.description or ""),
     status = tostring(t.status or ""), priority = tostring(t.priority or "None"),
+    startDate = tostring(t.startDate or ""),
     dueDate = tostring(t.dueDate or ""), completedAt = tostring(t.completedAt or ""),
-    assignee = tostring(t.assignee or ""), milestone = tostring(t.milestone or ""),
+    assignee = tostring(t.assignee or ""), ownerSide = tostring(t.ownerSide or ""),
+    milestone = tostring(t.milestone or ""), tasklist = tostring(t.tasklist or ""),
+    tags = mapStrings(t.tags),
     url = tostring(t.url or ""),
   }
 end
@@ -29,6 +38,7 @@ end
 local function mapMs(m)
   return {
     id = tostring(m.id or ""), name = tostring(m.name or ""), status = tostring(m.status or ""),
+    startDate = tostring(m.startDate or ""),
     dueDate = tostring(m.dueDate or ""), completedAt = tostring(m.completedAt or ""),
     percentComplete = math.floor(tonumber(m.percentComplete) or 0),
     owner = tostring(m.owner or ""), url = tostring(m.url or ""),
@@ -37,9 +47,65 @@ end
 
 local function mapIssue(b)
   return {
-    id = tostring(b.id or ""), title = tostring(b.title or ""), severity = tostring(b.severity or ""),
+    id = tostring(b.id or ""), title = tostring(b.title or ""), description = tostring(b.description or ""),
+    severity = tostring(b.severity or ""),
     status = tostring(b.status or ""), dueDate = tostring(b.dueDate or ""),
-    createdDate = tostring(b.createdDate or ""), url = tostring(b.url or ""),
+    createdDate = tostring(b.createdDate or ""),
+    milestone = tostring(b.milestone or ""), module = tostring(b.module or ""),
+    taskName = tostring(b.taskName or ""), tags = mapStrings(b.tags),
+    url = tostring(b.url or ""),
+  }
+end
+
+local function mapWorkload(wl)
+  return {
+    name = tostring(wl.name or ""),
+    percentComplete = math.floor(tonumber(wl.percentComplete) or 0),
+    tasksTotal = math.floor(tonumber(wl.tasksTotal) or 0),
+    tasksCompleted = math.floor(tonumber(wl.tasksCompleted) or 0),
+    tasksPending = math.floor(tonumber(wl.tasksPending) or 0),
+    tasks = mapStrings(wl.tasks),
+    completedTasks = mapStrings(wl.completedTasks),
+    pendingTasks = mapStrings(wl.pendingTasks),
+    issues = mapList(wl.issues, function(b)
+      return {
+        id = tostring(b.id or ""),
+        title = tostring(b.title or ""),
+        description = tostring(b.description or ""),
+        severity = tostring(b.severity or ""),
+        status = tostring(b.status or ""),
+        taskName = tostring(b.taskName or ""),
+        url = tostring(b.url or ""),
+      }
+    end),
+  }
+end
+
+local function mapNextWeekTask(t)
+  return {
+    id = tostring(t.id or ""),
+    name = tostring(t.name or ""),
+    workload = tostring(t.workload or ""),
+    status = tostring(t.status or ""),
+    startDate = tostring(t.startDate or ""),
+    dueDate = tostring(t.dueDate or ""),
+    assignee = tostring(t.assignee or ""),
+    ownerSide = tostring(t.ownerSide or ""),
+    url = tostring(t.url or ""),
+  }
+end
+
+local function mapPendingItem(t)
+  return {
+    id = tostring(t.id or ""),
+    name = tostring(t.name or ""),
+    workload = tostring(t.workload or ""),
+    status = tostring(t.status or ""),
+    dueDate = tostring(t.dueDate or ""),
+    assignee = tostring(t.assignee or ""),
+    ownerSide = tostring(t.ownerSide or ""),
+    tags = mapStrings(t.tags),
+    url = tostring(t.url or ""),
   }
 end
 
@@ -47,16 +113,28 @@ function zoho.buildCopilotPayload(snap, opts)
   opts = opts or {}
   local p, m, w = snap.project or {}, snap.metrics or {}, snap.weekWindow or {}
   local st, comp, ms = snap.stoppers or {}, snap.completedThisWeek or {}, snap.milestones or {}
+  local pend = snap.pendingActivities or {}
 
   local payload = {
-    schemaVersion = "1.0",
+    schemaVersion = "1.1",
     triggeredAt = opts.triggeredAt or zoho.isoNow(opts.now),
-    weekWindow = { start = tostring(w.start or ""), ["end"] = tostring(w["end"] or ""), mode = tostring(w.mode or "iso") },
+    weekWindow = {
+      start = tostring(w.start or ""),
+      ["end"] = tostring(w["end"] or ""),
+      mode = tostring(w.mode or "iso"),
+      workWeek = tostring(w.workWeek or ""),
+      nextWorkWeek = tostring(w.nextWorkWeek or ""),
+      nextStart = tostring(w.nextStart or ""),
+      nextEnd = tostring(w.nextEnd or ""),
+    },
     customer = tostring(zoho.firstNonBlank(opts.customer, snap.customer, p.name, "")),
+    customerLogoUrl = tostring(zoho.firstNonBlank(opts.customerLogoUrl, snap.customerLogoUrl, "") or ""),
     pageName = tostring(zoho.firstNonBlank(opts.pageName, snap.pageName, "")),
     project = {
       id = tostring(p.id or snap.projectId or ""), portalId = tostring(snap.portalId or p.portalId or ""),
-      name = tostring(p.name or ""), status = tostring(p.status or ""),
+      name = tostring(p.name or ""), description = tostring(p.description or ""),
+      phase = tostring(zoho.firstNonBlank(opts.phase, p.phase, "") or ""),
+      status = tostring(p.status or ""),
       health = tostring(p.health or "On Track"),
       percentComplete = math.floor(tonumber(p.percentComplete) or 0),
       startDate = tostring(p.startDate or ""), endDate = tostring(p.endDate or ""),
@@ -74,6 +152,12 @@ function zoho.buildCopilotPayload(snap, opts)
       completed = mapList(ms.completed, mapMs),
       upcoming = mapList(ms.upcoming, mapMs),
       delayed = mapList(ms.delayed, mapMs),
+    },
+    workloads = mapList(snap.workloads, mapWorkload),
+    nextWeekTasks = mapList(snap.nextWeekTasks, mapNextWeekTask),
+    pendingActivities = {
+      synergy = mapList(pend.synergy, mapPendingItem),
+      customer = mapList(pend.customer, mapPendingItem),
     },
     metrics = {
       tasksTotal = math.floor(tonumber(m.tasksTotal) or 0),
@@ -182,6 +266,8 @@ function zoho.triggerCopilot(opts)
   local payload = zoho.buildCopilotPayload(snap, {
     pageName = pageName,
     customer = fm.customer,
+    customerLogoUrl = fm.customer_logo_url,
+    phase = fm.phase,
     manualNotes = zoho.extractStoppersNotes(text),
     agentInstructions = instructions,
     now = opts.now,

@@ -5,11 +5,11 @@ Shared `zoho` namespace, compact JSON/storage helpers, and the interactive `Zoho
 ```space-lua
 -- priority: 90
 zoho = zoho or {}
-zoho.VERSION = "2.1.0"
+zoho.VERSION = "2.2.0"
 zoho.modules = zoho.modules or {}
 zoho.modules.Config = true
 zoho.moduleVersions = zoho.moduleVersions or {}
-zoho.moduleVersions.Config = "2.1.0"
+zoho.moduleVersions.Config = "2.2.0"
 zoho._logs = zoho._logs or {}
 zoho.MAX_LOGS = 100
 
@@ -36,6 +36,9 @@ zoho.defaults = {
   highPriorities = { "high", "urgent", "critical" },
   criticalSeverities = { "critical", "showstopper", "show stopper", "blocker", "sev1", "p1" },
   highSeverities = { "high", "urgent", "sev2", "p2" },
+  customerPendingStatuses = { "waiting on customer", "pending customer", "waiting for customer", "client action", "customer action", "awaiting customer", "awaiting client" },
+  customerTags = { "customer", "client", "external", "customer-action", "pending-customer" },
+  internalDomains = {},
 }
 
 local VALID_DCS = { com = true, eu = true, ["in"] = true, ["com.au"] = true, jp = true, ca = true, sa = true, uk = true }

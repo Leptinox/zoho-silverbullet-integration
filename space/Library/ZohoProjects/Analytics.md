@@ -8,7 +8,7 @@ zoho = zoho or {}
 zoho.modules = zoho.modules or {}
 zoho.modules.Analytics = true
 zoho.moduleVersions = zoho.moduleVersions or {}
-zoho.moduleVersions.Analytics = "2.1.0"
+zoho.moduleVersions.Analytics = "2.2.0"
 
 zoho.BLOCK_START = "<!-- ZOHO:START -->"
 zoho.BLOCK_END = "<!-- ZOHO:END -->"
@@ -66,6 +66,18 @@ function zoho.parseDate(v)
   return zoho.daysFromCivil(y, m, d)
 end
 
+function zoho.isoWeekNumber(day)
+  local d = math.floor(day or zoho.todayDay())
+  local isoDow = ((d + 3) % 7) + 1 -- Mon=1..Sun=7
+  local thursday = d + (4 - isoDow)
+  local isoYear = select(1, zoho.civilFromDays(thursday))
+  local jan4 = zoho.daysFromCivil(isoYear, 1, 4)
+  local jan4Dow = ((jan4 + 3) % 7) + 1
+  local week1Mon = jan4 - (jan4Dow - 1)
+  local weekNum = math.floor((thursday - week1Mon) / 7) + 1
+  return weekNum, isoYear
+end
+
 function zoho.weekWindow(mode, nowDay)
   mode = (mode == "rolling7") and "rolling7" or "iso"
   nowDay = nowDay or zoho.todayDay()
@@ -77,18 +89,196 @@ function zoho.weekWindow(mode, nowDay)
     startDay = nowDay - (isoDow - 1)
     endDay = startDay + 6
   end
+  local nextStartDay = endDay + 1
+  local nextEndDay = endDay + 7
+  local curWk = zoho.isoWeekNumber(nowDay)
+  local nextWk = zoho.isoWeekNumber(nowDay + 7)
   return {
     mode = mode,
     startDay = startDay,
     endDay = endDay,
     start = zoho.formatDay(startDay),
     ["end"] = zoho.formatDay(endDay),
+    workWeek = string.format("WW %02d", curWk),
+    nextWorkWeek = string.format("WW %02d", nextWk),
+    nextStartDay = nextStartDay,
+    nextEndDay = nextEndDay,
+    nextStart = zoho.formatDay(nextStartDay),
+    nextEnd = zoho.formatDay(nextEndDay),
   }
 end
 
 local function inWindow(dateStr, win)
   local d = zoho.parseDate(dateStr)
   return d ~= nil and d >= win.startDay and d <= win.endDay
+end
+
+local function isInProgressTask(t)
+  if t.completed then return false end
+  local st = tostring(t.status or ""):lower()
+  if st:find("progress", 1, true) or st:find("active", 1, true) or st:find("doing", 1, true) then
+    return true
+  end
+  local pct = tonumber(t.percentComplete) or 0
+  return pct > 0 and pct < 100
+end
+
+local function isNextWeekTask(t, win)
+  if t.completed then return false end
+  local s = zoho.parseDate(t.startDate)
+  local e = zoho.parseDate(t.dueDate)
+  local ns, ne = win.nextStartDay, win.nextEndDay
+  if s and s >= ns and s <= ne then return true end
+  if e and e >= ns and e <= ne then return true end
+  if s and e and s <= ne and e >= ns then return true end
+  return isInProgressTask(t)
+end
+
+function zoho.classifyOwnerSide(task, settings)
+  settings = settings or zoho.getSettings()
+  -- 1. Custom field explicit override (e.g., "Action Owner", "Responsibility", "Owner Side")
+  if type(task.customFields) == "table" then
+    for k, v in pairs(task.customFields) do
+      local kl = tostring(k):lower()
+      if kl:find("owner", 1, true) or kl:find("responsib", 1, true)
+        or kl:find("party", 1, true) or kl:find("side", 1, true) or kl:find("action", 1, true) then
+        local vl = tostring(v):lower()
+        if vl:find("customer", 1, true) or vl:find("client", 1, true) or vl:find("external", 1, true) then
+          return "customer"
+        elseif vl:find("synergy", 1, true) or vl:find("internal", 1, true) then
+          return "synergy"
+        end
+      end
+    end
+  end
+  -- 2. Task status (e.g., "Waiting on Customer", "Pending Customer")
+  if zoho.containsAny(task.status, settings.customerPendingStatuses) then
+    return "customer"
+  end
+  -- 3. Task tags (e.g., "Customer", "Client")
+  if type(task.tags) == "table" then
+    for i = 1, zoho.len(task.tags) do
+      if zoho.containsAny(tostring(task.tags[i] or ""), settings.customerTags) then
+        return "customer"
+      end
+    end
+  end
+  -- 4. Zoho Client User flag
+  if task.isClientAssignee == true then
+    return "customer"
+  end
+  -- 5. Assignee email domain check (when internalDomains is configured)
+  local domains = settings.internalDomains
+  if type(domains) == "table" and zoho.len(domains) > 0 and not zoho.isBlank(task.assigneeEmail) then
+    local emailLower = tostring(task.assigneeEmail):lower()
+    local anyInternal = false
+    for i = 1, zoho.len(domains) do
+      local dom = zoho.trim(domains[i]):lower():gsub("^@", "")
+      if dom ~= "" and emailLower:find("@" .. dom, 1, true) then
+        anyInternal = true
+        break
+      end
+    end
+    return anyInternal and "synergy" or "customer"
+  end
+  -- 6. Default
+  if zoho.isBlank(task.assignee) then return "unassigned" end
+  return "synergy"
+end
+
+local function buildWorkloads(milestones, tasks, openIssues)
+  local workloads = zoho.array()
+  local byId, byName = {}, {}
+
+  local function ensureWorkload(name, msId, msPct)
+    local cleanName = zoho.firstNonBlank(name, "General")
+    local key = cleanName:lower()
+    if msId and msId ~= "" and byId[msId] then return byId[msId] end
+    if byName[key] then
+      if msId and msId ~= "" and byName[key].milestoneId == "" then
+        byName[key].milestoneId = msId
+        byId[msId] = byName[key]
+      end
+      return byName[key]
+    end
+    local wl = {
+      name = cleanName,
+      milestoneId = msId or "",
+      _msPct = msPct,
+      percentComplete = 0,
+      tasksTotal = 0,
+      tasksCompleted = 0,
+      tasksPending = 0,
+      tasks = zoho.array(),
+      completedTasks = zoho.array(),
+      pendingTasks = zoho.array(),
+      issues = zoho.array(),
+    }
+    workloads[#workloads + 1] = wl
+    byName[key] = wl
+    if msId and msId ~= "" then byId[msId] = wl end
+    return wl
+  end
+
+  for _, m in ipairs(milestones or {}) do
+    ensureWorkload(m.name, m.id, tonumber(m.percentComplete))
+  end
+
+  local taskToWl = {}
+  for _, t in ipairs(tasks or {}) do
+    local wlName = zoho.firstNonBlank(t.milestone, t.tasklist, "General")
+    local wl = ensureWorkload(wlName, t.milestoneId, nil)
+    if t.id and t.id ~= "" then taskToWl[t.id] = wl end
+    wl.tasksTotal = wl.tasksTotal + 1
+    wl.tasks[#wl.tasks + 1] = tostring(t.name or "")
+    if t.completed then
+      wl.tasksCompleted = wl.tasksCompleted + 1
+      wl.completedTasks[#wl.completedTasks + 1] = tostring(t.name or "")
+    else
+      wl.tasksPending = wl.tasksPending + 1
+      wl.pendingTasks[#wl.pendingTasks + 1] = tostring(t.name or "")
+    end
+  end
+
+  for _, b in ipairs(openIssues or {}) do
+    local wl = nil
+    if b.taskId and b.taskId ~= "" and taskToWl[b.taskId] then
+      wl = taskToWl[b.taskId]
+    elseif b.milestoneId and b.milestoneId ~= "" and byId[b.milestoneId] then
+      wl = byId[b.milestoneId]
+    elseif not zoho.isBlank(b.milestone) and byName[zoho.trim(b.milestone):lower()] then
+      wl = byName[zoho.trim(b.milestone):lower()]
+    elseif not zoho.isBlank(b.module) then
+      local modLower = zoho.trim(b.module):lower()
+      wl = byName[modLower]
+      if not wl then
+        for _, cand in ipairs(workloads) do
+          if cand.name:lower():find(modLower, 1, true) then wl = cand; break end
+        end
+      end
+    end
+    if wl then
+      wl.issues[#wl.issues + 1] = {
+        id = tostring(b.id or ""),
+        title = tostring(b.title or ""),
+        description = tostring(b.description or ""),
+        severity = tostring(b.severity or ""),
+        status = tostring(b.status or ""),
+        taskName = tostring(b.taskName or ""),
+        url = tostring(b.url or ""),
+      }
+    end
+  end
+
+  for _, wl in ipairs(workloads) do
+    if wl.tasksTotal > 0 then
+      wl.percentComplete = math.max(0, math.min(100, math.floor((wl.tasksCompleted * 100 / wl.tasksTotal) + 0.5)))
+    elseif wl._msPct ~= nil then
+      wl.percentComplete = math.max(0, math.min(100, math.floor(wl._msPct + 0.5)))
+    end
+    wl._msPct = nil
+  end
+  return workloads
 end
 
 function zoho.buildSnapshot(bundle, opts)
@@ -99,7 +289,10 @@ function zoho.buildSnapshot(bundle, opts)
   local project = bundle.project or {}
 
   local tasksDone, tasksOpen, overdueTasks, blockedTasks, doneTasksWeek = 0, 0, zoho.array(), zoho.array(), zoho.array()
+  local nextWeekTasks = zoho.array()
+  local pendingSynergy, pendingCustomer = zoho.array(), zoho.array()
   for _, t in ipairs(bundle.tasks or {}) do
+    t.ownerSide = zoho.classifyOwnerSide(t, settings)
     if t.completed then
       tasksDone = tasksDone + 1
       if inWindow(t.completedAt, win) then doneTasksWeek[#doneTasksWeek + 1] = t end
@@ -110,6 +303,36 @@ function zoho.buildSnapshot(bundle, opts)
       if zoho.containsAny(t.status, settings.blockedStatuses)
         or zoho.containsAny(t.priority, settings.highPriorities) then
         blockedTasks[#blockedTasks + 1] = t
+      end
+      local wlName = zoho.firstNonBlank(t.milestone, t.tasklist, "General")
+      local pendingItem = {
+        id = tostring(t.id or ""),
+        name = tostring(t.name or ""),
+        workload = tostring(wlName),
+        status = tostring(t.status or ""),
+        dueDate = tostring(t.dueDate or ""),
+        assignee = tostring(t.assignee or ""),
+        ownerSide = t.ownerSide,
+        tags = t.tags or zoho.array(),
+        url = tostring(t.url or ""),
+      }
+      if t.ownerSide == "customer" then
+        pendingCustomer[#pendingCustomer + 1] = pendingItem
+      else
+        pendingSynergy[#pendingSynergy + 1] = pendingItem
+      end
+      if isNextWeekTask(t, win) then
+        nextWeekTasks[#nextWeekTasks + 1] = {
+          id = tostring(t.id or ""),
+          name = tostring(t.name or ""),
+          workload = tostring(wlName),
+          status = tostring(t.status or ""),
+          startDate = tostring(t.startDate or ""),
+          dueDate = tostring(t.dueDate or ""),
+          assignee = tostring(t.assignee or ""),
+          ownerSide = t.ownerSide,
+          url = tostring(t.url or ""),
+        }
       end
     end
   end
@@ -154,10 +377,15 @@ function zoho.buildSnapshot(bundle, opts)
   local pct = tonumber(project.percentComplete) or 0
   if pct == 0 and tasksTotal > 0 then pct = math.floor((tasksDone * 100 / tasksTotal) + 0.5) end
 
+  local workloads = buildWorkloads(bundle.milestones, bundle.tasks, openIssues)
+  local defaultPhase = (#msDelayed > 0 and msDelayed[1].name) or (#msUpcoming > 0 and msUpcoming[1].name) or ""
+  local phase = zoho.firstNonBlank(opts.phase, defaultPhase, "")
+
   return {
     projectId = tostring(project.id or ""),
     portalId = tostring(project.portalId or ""),
     customer = zoho.firstNonBlank(opts.customer, project.name, ""),
+    customerLogoUrl = tostring(opts.customerLogoUrl or ""),
     pageName = tostring(opts.pageName or ""),
     lastSync = opts.lastSync or zoho.isoNow(opts.now),
     weekWindow = win,
@@ -166,6 +394,8 @@ function zoho.buildSnapshot(bundle, opts)
       id = tostring(project.id or ""),
       portalId = tostring(project.portalId or ""),
       name = tostring(project.name or ""),
+      description = tostring(project.description or ""),
+      phase = tostring(phase),
       status = tostring(project.status or "Active"),
       health = health,
       percentComplete = math.max(0, math.min(100, math.floor(pct))),
@@ -188,6 +418,9 @@ function zoho.buildSnapshot(bundle, opts)
       return list
     end)(),
     milestones = { completed = msDone, upcoming = msUpcoming, delayed = msDelayed },
+    workloads = workloads,
+    nextWeekTasks = nextWeekTasks,
+    pendingActivities = { synergy = pendingSynergy, customer = pendingCustomer },
     metrics = {
       tasksTotal = tasksTotal,
       tasksCompleted = tasksDone,
