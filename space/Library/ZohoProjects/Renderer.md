@@ -506,7 +506,7 @@ function zoho.dashboard(projectId)
   local pid = zoho.firstNonBlank(projectId, fm.zoho_project_id)
   if zoho.isBlank(pid) then
     return widget.new {
-      html = '<div class="zoho-sub">Missing <code>zoho_project_id</code> in frontmatter. Add <code>zoho_project_id</code> (and optionally <code>zoho_portal_id</code>) to this page\'s frontmatter, then click <strong>Sync Zoho</strong>.</div>',
+      html = '<div class="zoho-sub">Click on the Sync Zoho button to get project details. Make sure <code>zoho_project_id</code> (and optionally <code>zoho_portal_id</code>) are added to this page\'s frontmatter, then click <strong>Sync Zoho</strong>.</div>',
       display = "block",
       cssClasses = { "zoho-dashboard" },
     }
